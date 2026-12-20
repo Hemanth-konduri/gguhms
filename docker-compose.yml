@@ -1,0 +1,59 @@
+# Local development only. Run docker compose --env-file backend/.env up --build
+x-backend: &backend
+  build: ./backend
+  user: "10001:10001"
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment: &settings
+    DATABASE_URL: postgresql+psycopg://hostel:${POSTGRES_PASSWORD:?Generate a URL-safe local database password}@db:5432/hostel
+  networks: [private]
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: hostel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Database password required}
+      POSTGRES_DB: hostel
+    networks: [private]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hostel"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports: ["127.0.0.1:8000:8000"]
+    networks: [private, frontend]
+    environment:
+      <<: *settings
+      APP_ENV: development
+      DEV_MODE: ${DEV_MODE:-false}
+      JWT_SECRET: ${JWT_SECRET:?JWT key required}
+      OTP_SECRET: ${OTP_SECRET:?OTP key required}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+networks:
+  private:
+    internal: true
+  frontend: {}
+volumes:
+  pgdata: {}

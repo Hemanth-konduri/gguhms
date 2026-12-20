@@ -1,0 +1,84 @@
+name: Security and builds
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  backend:
+    strategy:
+      matrix:
+        database: ['postgres:18', 'postgis/postgis:16-3.4']
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: ${{ matrix.database }}
+        env:
+          POSTGRES_PASSWORD: disposable-ci-only
+          POSTGRES_DB: hostel_test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:disposable-ci-only@127.0.0.1:5432/hostel_test
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:disposable-ci-only@127.0.0.1:5432/hostel_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements.txt && pip check
+      - run: python -m alembic upgrade head && python -m alembic check
+      - run: PGPASSWORD=disposable-ci-only psql -h 127.0.0.1 -U postgres -d hostel_test -v ON_ERROR_STOP=1 -f runtime-grants.sql
+      - run: python -m pytest -q
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.5'
+      - run: flutter pub get --enforce-lockfile
+        working-directory: mobile
+      - run: python -m pytest -q tests/mobile_acceptance.py
+      - run: pipx run pip-audit -r requirements.txt
+      - run: docker build -t hostel-api-ci .
+      - run: docker run --rm hostel-api-ci sh -c 'test "$(id -u)" != 0 && test ! -f /srv/.env && test -f /srv/migrations/versions/0003_security.py'
+  admin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npm audit && npm test && npm run build
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.5'
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: flutter build apk --debug --no-pub
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.5'
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build ios --debug --no-codesign --no-pub

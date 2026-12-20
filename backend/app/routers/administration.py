@@ -1,0 +1,349 @@
+"""Minimal, read-only projections for university-wide administration."""
+
+import time as _time
+import uuid
+from datetime import timedelta
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.orm import Session
+
+from .. import housing
+from ..config import settings
+from ..db import get_db
+from ..deps import require_roles
+from ..models import (
+    STAFF_ROLES,
+    AuditLog,
+    Block,
+    Device,
+    DeviceChangeRequest,
+    Hostel,
+    RefreshToken,
+    Room,
+    Student,
+    SurveySample,
+    User,
+    WardenBlock,
+    WardenHostel,
+    now,
+)
+
+router = APIRouter(
+    prefix="/administration", tags=["administration"], dependencies=[Depends(require_roles("super_admin"))]
+)
+
+
+@router.get("/overview")
+def overview(db: Session = Depends(get_db)):
+    stamp = now()
+    wardens = select(User.id).where(User.status == "active", User.role == "warden")
+    covered = select(WardenHostel.hostel_id).where(WardenHostel.warden_id.in_(wardens))
+    granted = select(WardenBlock.block_id).where(WardenBlock.warden_id.in_(wardens))
+    has_blocks = select(Block.id).where(Block.hostel_id == Hostel.id, Block.active).exists()
+    gaps = select(Hostel.code).where(Hostel.active, Hostel.id.not_in(covered), ~has_blocks)
+    missing = (
+        select(Hostel.code + " / " + Block.code)
+        .join(Block, Block.hostel_id == Hostel.id)
+        .where(Hostel.active, Block.active, Hostel.id.not_in(covered), Block.id.not_in(granted))
+    )
+    sessions = select(func.count(RefreshToken.id)).where(
+        RefreshToken.revoked_at.is_(None), RefreshToken.expires_at > stamp
+    )
+    activity = (
+        select(AuditLog.id, AuditLog.action, AuditLog.at, User.name.label("actor"))
+        .outerjoin(User, User.id == AuditLog.actor_id)
+        .order_by(AuditLog.id.desc())
+        .limit(5)
+    )
+    return {
+        "as_of": stamp,
+        "wardens": db.scalar(select(func.count()).select_from(wardens.subquery())),
+        "unassigned": sorted(db.scalars(gaps.union_all(missing))),
+        "sessions": db.scalar(sessions),
+        "samples": db.scalar(select(func.count(SurveySample.id))),
+        "activity": [dict(row) for row in db.execute(activity).mappings()],
+    }
+
+
+@router.get("/devices/summary")
+def devices_summary(db: Session = Depends(get_db)):
+    stamp = now()
+    active_devices = db.scalar(select(func.count(Device.id)).where(Device.status == "active")) or 0
+    revoked_devices = db.scalar(select(func.count(Device.id)).where(Device.status == "revoked")) or 0
+    android_active = (
+        db.scalar(
+            select(func.count(Device.id)).where(Device.status == "active", Device.platform == "android")
+        )
+        or 0
+    )
+    ios_active = (
+        db.scalar(select(func.count(Device.id)).where(Device.status == "active", Device.platform == "ios"))
+        or 0
+    )
+    has_active = (
+        select(Device.id).where(Device.student_id == Student.user_id, Device.status == "active").exists()
+    )
+    unlinked_students = (
+        db.scalar(select(func.count(Student.user_id)).where(Student.left_on.is_(None), ~has_active)) or 0
+    )
+    pending_requests = (
+        db.scalar(
+            select(func.count(DeviceChangeRequest.id))
+            .join(Student, Student.user_id == DeviceChangeRequest.student_id)
+            .where(
+                DeviceChangeRequest.status == "pending",
+                DeviceChangeRequest.created_at > stamp - timedelta(hours=24),
+                Student.left_on.is_(None),
+            )
+        )
+        or 0
+    )
+    return {
+        "active_devices": active_devices,
+        "revoked_devices": revoked_devices,
+        "android_active": android_active,
+        "ios_active": ios_active,
+        "unlinked_students": unlinked_students,
+        "pending_requests": pending_requests,
+    }
+
+
+@router.get("/devices")
+def devices(
+    status: Literal["active", "revoked"] = "active",
+    platform: Literal["android", "ios"] | None = None,
+    hostel_id: uuid.UUID | None = None,
+    q: str = Query("", max_length=100),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(10, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    query = (
+        select(
+            Device.id,
+            Device.student_id,
+            Device.model,
+            Device.platform,
+            Device.bound_at,
+            Device.revoked_at,
+            User.name,
+            Student.roll_number,
+            Hostel.code,
+        )
+        .select_from(Device)
+        .join(Student, Student.user_id == Device.student_id)
+        .join(User, User.id == Student.user_id)
+        .join(Hostel, Hostel.id == Student.hostel_id)
+        .where(Device.status == status)
+    )
+    if platform:
+        query = query.where(Device.platform == platform)
+    if hostel_id:
+        query = query.where(Student.hostel_id == hostel_id)
+    if term := q.strip():
+        query = query.where(
+            or_(
+                User.name.icontains(term, autoescape=True),
+                Student.roll_number.icontains(term, autoescape=True),
+                Device.model.icontains(term, autoescape=True),
+            )
+        )
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    ordered = query.order_by(Device.bound_at.desc(), Device.id).limit(limit).offset(offset)
+    return {"total": total, "items": [dict(row) for row in db.execute(ordered).mappings()]}
+
+
+@router.get("/system-health")
+def system_health(db: Session = Depends(get_db)):
+    """Live database health, migration status and non-secret university policy settings."""
+    t0 = _time.perf_counter()
+    db.execute(text("SELECT 1"))
+    latency_ms = round((_time.perf_counter() - t0) * 1000, 1)
+
+    revision = None
+    version_table = db.scalar(select(func.to_regclass("public.alembic_version")))
+    if version_table and db.scalar(
+        text("SELECT has_column_privilege('public.alembic_version','version_num','SELECT')")
+    ):
+        revision = db.scalar(text("SELECT version_num FROM public.alembic_version LIMIT 1"))
+
+    rooms_enabled = housing.installed(db)
+    rooms_total = (db.scalar(select(func.count(Room.id))) or 0) if rooms_enabled else 0
+    smtp_configured = bool(settings.smtp_host.strip())
+    smtp_domain = settings.smtp_from.split("@", 1)[1] if "@" in settings.smtp_from else ""
+
+    checks = [
+        {
+            "name": "Database connectivity",
+            "status": "ok",
+            "detail": f"PostgreSQL responded in {latency_ms} ms",
+        },
+        {
+            "name": "Rooms & beds migration (0004)",
+            "status": "ok" if rooms_enabled and revision else "warn",
+            "detail": (
+                f"Active (schema revision {revision or 'unknown'})"
+                if rooms_enabled
+                else "Pending migration 0004"
+            ),
+        },
+        {
+            "name": "Environment mode",
+            "status": "warn" if settings.dev_mode else "ok",
+            "detail": (
+                f"{settings.environment} (DEV_MODE enabled — OTPs returned in API)"
+                if settings.dev_mode
+                else f"{settings.environment} (DEV_MODE disabled)"
+            ),
+        },
+        {
+            "name": "Email / SMTP delivery",
+            "status": "ok" if smtp_configured else "warn",
+            "detail": (
+                f"Configured (sender domain: {smtp_domain})"
+                if smtp_configured
+                else "Not configured (development delivery only)"
+            ),
+        },
+        {
+            "name": "OTP & session policy",
+            "status": "ok",
+            "detail": (
+                f"{settings.otp_ttl_seconds}s OTP TTL · {settings.otp_max_attempts} max attempts · "
+                f"{settings.access_minutes}m access / {settings.refresh_days}d refresh"
+            ),
+        },
+    ]
+
+    return {
+        "status": "ok",
+        "checked_at": now(),
+        "api_version": "0.2.0",
+        "db_latency_ms": latency_ms,
+        "schema_revision": revision,
+        "rooms_enabled": rooms_enabled,
+        "checks": checks,
+        "settings": {
+            "university_name": "Godavari Global University",
+            "environment": settings.environment,
+            "dev_mode": settings.dev_mode,
+            "smtp_configured": smtp_configured,
+            "smtp_from_domain": smtp_domain,
+            "cors_origins_count": len(settings.cors_origins),
+            "access_token_minutes": settings.access_minutes,
+            "refresh_token_days": settings.refresh_days,
+            "otp_ttl_seconds": settings.otp_ttl_seconds,
+            "otp_max_attempts": settings.otp_max_attempts,
+            "otp_max_requests_per_15min": settings.otp_max_requests_per_15min,
+        },
+        "counts": {
+            "hostels_total": db.scalar(select(func.count(Hostel.id))) or 0,
+            "hostels_active": db.scalar(select(func.count(Hostel.id)).where(Hostel.active)) or 0,
+            "rooms_total": rooms_total,
+            "students_active": db.scalar(select(func.count(Student.user_id)).where(Student.left_on.is_(None)))
+            or 0,
+            "students_exited": db.scalar(
+                select(func.count(Student.user_id)).where(Student.left_on.is_not(None))
+            )
+            or 0,
+            "staff_active": db.scalar(
+                select(func.count(User.id)).where(User.role.in_(STAFF_ROLES), User.status == "active")
+            )
+            or 0,
+            "audit_entries": db.scalar(select(func.count(AuditLog.id))) or 0,
+            "survey_samples": db.scalar(select(func.count(SurveySample.id))) or 0,
+        },
+    }
+
+
+@router.get("/search")
+def global_search(
+    q: str = Query(..., min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    """Cross-entity search for super admins (up to 5 matches per category)."""
+    term = q.strip()
+    if not term:
+        return {"students": [], "hostels": [], "staff": [], "devices": []}
+
+    students = [
+        dict(row)
+        for row in db.execute(
+            select(
+                Student.user_id.label("id"),
+                User.name,
+                Student.roll_number,
+                Hostel.code.label("hostel_code"),
+                Student.left_on,
+            )
+            .join(User, User.id == Student.user_id)
+            .join(Hostel, Hostel.id == Student.hostel_id)
+            .where(
+                or_(
+                    User.name.icontains(term, autoescape=True),
+                    Student.roll_number.icontains(term, autoescape=True),
+                    Student.room.icontains(term, autoescape=True),
+                )
+            )
+            .order_by(Student.roll_number)
+            .limit(5)
+        ).mappings()
+    ]
+    hostels = [
+        dict(row)
+        for row in db.execute(
+            select(Hostel.id, Hostel.name, Hostel.code, Hostel.active)
+            .where(
+                or_(
+                    Hostel.name.icontains(term, autoescape=True),
+                    Hostel.code.icontains(term, autoescape=True),
+                )
+            )
+            .order_by(Hostel.name)
+            .limit(5)
+        ).mappings()
+    ]
+    staff = [
+        dict(row)
+        for row in db.execute(
+            select(User.id, User.name, User.email, User.role, User.status)
+            .where(
+                User.role.in_(STAFF_ROLES),
+                or_(
+                    User.name.icontains(term, autoescape=True),
+                    User.email.icontains(term, autoescape=True),
+                ),
+            )
+            .order_by(User.name)
+            .limit(5)
+        ).mappings()
+    ]
+    devices = [
+        dict(row)
+        for row in db.execute(
+            select(
+                Device.id,
+                Device.student_id,
+                User.name.label("student_name"),
+                Student.roll_number,
+                Device.model,
+                Device.platform,
+                Device.status,
+            )
+            .select_from(Device)
+            .join(Student, Student.user_id == Device.student_id)
+            .join(User, User.id == Student.user_id)
+            .where(
+                or_(
+                    Device.model.icontains(term, autoescape=True),
+                    Student.roll_number.icontains(term, autoescape=True),
+                    User.name.icontains(term, autoescape=True),
+                )
+            )
+            .order_by(Device.bound_at.desc())
+            .limit(5)
+        ).mappings()
+    ]
+    return {"students": students, "hostels": hostels, "staff": staff, "devices": devices}

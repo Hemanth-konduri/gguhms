@@ -1,0 +1,354 @@
+"""Phase 1 tables: people, access, hostels, devices, audit.
+
+Boundaries, Wi-Fi, consent, face data and attendance tables are added by the
+migrations of later phases.
+"""
+
+import uuid
+from datetime import date, datetime, timezone
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+ROLES = ("super_admin", "chief_warden", "warden", "student")
+STAFF_ROLES = ("super_admin", "chief_warden", "warden")
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def new_id() -> uuid.UUID:
+    return uuid.uuid4()
+
+
+class User(Base):
+    __tablename__ = "users"
+    access_revision: Mapped[int] = mapped_column(Integer, server_default="1", deferred=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    role: Mapped[str] = mapped_column(String(20), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str | None] = mapped_column(String(254), unique=True)
+    phone: Mapped[str | None] = mapped_column(String(20))
+    password_hash: Mapped[str | None] = mapped_column(String(200))  # staff only
+    status: Mapped[str] = mapped_column(String(12), default="active")  # active | disabled
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+    student: Mapped["Student | None"] = relationship(back_populates="user", uselist=False)
+
+
+class Hostel(Base):
+    __tablename__ = "hostels"
+    __table_args__ = (CheckConstraint("category IN ('boys','girls')", name="ck_hostel_category"),)
+    category: Mapped[str | None] = mapped_column(String(5))
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    code: Mapped[str] = mapped_column(String(20), unique=True)  # short code used in Excel import
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Block(Base):
+    __tablename__ = "blocks"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"))
+    code: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(120))
+    active: Mapped[bool] = mapped_column(default=True)
+    revision: Mapped[int] = mapped_column(default=1)
+    __table_args__ = (
+        UniqueConstraint("hostel_id", "code", name="uq_block_code"),
+        Index("uq_block_name", hostel_id, func.lower(func.btrim(name)), unique=True),
+        CheckConstraint("btrim(code) <> '' AND btrim(name) <> ''", name="ck_block_labels"),
+        CheckConstraint("revision > 0", name="ck_block_revision"),
+    )
+
+
+class WardenHostel(Base):
+    __tablename__ = "warden_hostels"
+    warden_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    hostel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("hostels.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class ChiefCategory(Base):
+    __tablename__ = "chief_categories"
+    chief_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    category: Mapped[str] = mapped_column(String(5), primary_key=True)
+    __table_args__ = (CheckConstraint("category IN ('boys','girls')", name="ck_chief_category"),)
+
+
+class WardenBlock(Base):
+    __tablename__ = "warden_blocks"
+    warden_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    block_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("blocks.id"), primary_key=True)
+
+
+class Student(Base):
+    __tablename__ = "students"
+    __table_args__ = (UniqueConstraint("user_id", "hostel_id", name="uq_student_hostel"),)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    roll_number: Mapped[str] = mapped_column(String(30), unique=True)
+    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"), index=True)
+    block: Mapped[str | None] = mapped_column(String(20))
+    room: Mapped[str | None] = mapped_column(String(20))
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
+    parent_name: Mapped[str | None] = mapped_column(String(120))
+    parent_phone: Mapped[str | None] = mapped_column(String(20))
+    # pending = not yet enrolled; biometric = face enrolled (Phase 3); manual = warden marks
+    marking_mode: Mapped[str] = mapped_column(String(12), default="pending")
+    joined_on: Mapped[date] = mapped_column(Date, default=date.today)
+    left_on: Mapped[date | None] = mapped_column(Date)
+
+    user: Mapped[User] = relationship(back_populates="student")
+
+
+class Device(Base):
+    """One active device per student. The public key verifies signed requests."""
+
+    __tablename__ = "devices"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    student_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("students.user_id", ondelete="CASCADE"), index=True
+    )
+    device_uid: Mapped[str] = mapped_column(String(100))
+    platform: Mapped[str] = mapped_column(String(10))  # android | ios
+    model: Mapped[str | None] = mapped_column(String(100))
+    key_alg: Mapped[str] = mapped_column(String(10))  # ed25519 | p256
+    public_key: Mapped[str] = mapped_column(Text)  # base64
+    status: Mapped[str] = mapped_column(String(10), default="active")  # active | revoked
+    bound_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        # the database itself guarantees a single active device per student
+        Index("uq_one_active_device", "student_id", unique=True, postgresql_where=text("status = 'active'")),
+    )
+
+
+class DeviceChangeRequest(Base):
+    __tablename__ = "device_change_requests"
+    __table_args__ = (
+        Index("uq_pending_device", "student_id", unique=True, postgresql_where=text("status = 'pending'")),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    student_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("students.user_id", ondelete="CASCADE"), index=True
+    )
+    device_uid: Mapped[str] = mapped_column(String(100))
+    platform: Mapped[str] = mapped_column(String(10))
+    model: Mapped[str | None] = mapped_column(String(100))
+    key_alg: Mapped[str] = mapped_column(String(10))
+    public_key: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(
+        String(10), default="pending", index=True
+    )  # pending | approved | rejected
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class OtpCode(Base):
+    __tablename__ = "otp_codes"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class RefreshToken(Base):
+    __tablename__ = "refresh_tokens"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuditLog(Base):
+    """Append-only. The application never updates or deletes rows here."""
+
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(60), index=True)
+    entity: Mapped[str] = mapped_column(String(40))
+    entity_id: Mapped[str | None] = mapped_column(String(60))
+    before: Mapped[dict | None] = mapped_column(JSONB)
+    after: Mapped[dict | None] = mapped_column(JSONB)
+    ip: Mapped[str | None] = mapped_column(String(45))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+# ---- Phase 0: pilot survey ---------------------------------------------------
+SURVEY_INSIDE = ("room", "corridor", "courtyard", "terrace", "common_area")
+SURVEY_OUTSIDE = ("outside_5m", "outside_10m", "outside_20m")
+SURVEY_PLACES = SURVEY_INSIDE + SURVEY_OUTSIDE + ("corner",)
+
+
+class SurveySample(Base):
+    """One visit to one spot: a burst of GPS readings plus the Wi-Fi the phone was on."""
+
+    __tablename__ = "survey_samples"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id", ondelete="CASCADE"), index=True)
+    recorded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    place_type: Mapped[str] = mapped_column(String(20), index=True)
+    corner_no: Mapped[int | None] = mapped_column(
+        Integer
+    )  # for place_type "corner": order around the building
+    floor: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(String(200))
+    platform: Mapped[str | None] = mapped_column(String(10))
+    model: Mapped[str | None] = mapped_column(String(100))
+    wifi_connected: Mapped[bool] = mapped_column(Boolean, default=False)
+    wifi_ssid: Mapped[str | None] = mapped_column(String(64))
+    wifi_bssid: Mapped[str | None] = mapped_column(String(17))
+    readings: Mapped[list] = mapped_column(JSONB)  # [{lat, lng, accuracy_m, is_mock, taken_at}]
+    lat: Mapped[float | None] = mapped_column(Float)  # median of the readings
+    lng: Mapped[float | None] = mapped_column(Float)
+    median_accuracy_m: Mapped[float | None] = mapped_column(Float)
+    worst_accuracy_m: Mapped[float | None] = mapped_column(Float)
+    first_fix_ms: Mapped[int | None] = mapped_column(
+        Integer
+    )  # how long the phone took to get its first reading
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+    # Wi-Fi metadata may be unavailable even on a connected device.
+    wifi_unknown: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+
+
+class AuthLimit(Base):
+    __tablename__ = "auth_limits"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    started: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    count: Mapped[int] = mapped_column(Integer)
+
+
+class EmailChange(Base):
+    __tablename__ = "email_changes"
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    email: Mapped[str] = mapped_column(String(254))
+    old_hash: Mapped[str] = mapped_column(String(64))
+    new_hash: Mapped[str] = mapped_column(String(64))
+    expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Floor(Base):
+    __tablename__ = "floors"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    hostel_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    block: Mapped[str] = mapped_column(String(20))
+    level: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(80))
+    active: Mapped[bool] = mapped_column(default=True)
+    revision: Mapped[int] = mapped_column(default=1)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["hostel_id", "block"], ["blocks.hostel_id", "blocks.code"], name="fk_floor_block"
+        ),
+        UniqueConstraint("hostel_id", "block", "level", name="uq_floor_level"),
+        Index("uq_floor_name", hostel_id, block, func.lower(func.btrim(name)), unique=True),
+        CheckConstraint("level BETWEEN -10 AND 200", name="ck_floor_level"),
+        CheckConstraint("btrim(name) <> '' AND revision > 0", name="ck_floor_details"),
+    )
+
+
+class Room(Base):
+    __tablename__ = "rooms"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"))
+    block: Mapped[str] = mapped_column(String(20))
+    floor: Mapped[int] = mapped_column(Integer)
+    number: Mapped[str] = mapped_column(String(20))
+    capacity: Mapped[int] = mapped_column(Integer)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    __table_args__ = (
+        UniqueConstraint("hostel_id", "block", "number", name="uq_room_label"),
+        ForeignKeyConstraint(
+            ["hostel_id", "block", "floor"],
+            ["floors.hostel_id", "floors.block", "floors.level"],
+            name="fk_room_floor",
+        ),
+        ForeignKeyConstraint(
+            ["hostel_id", "block"], ["blocks.hostel_id", "blocks.code"], name="fk_room_block"
+        ),
+        UniqueConstraint("id", "hostel_id", "capacity", name="uq_room_capacity"),
+        CheckConstraint("capacity BETWEEN 0 AND 500", name="ck_room_capacity"),
+        CheckConstraint("floor BETWEEN -10 AND 200", name="ck_room_floor"),
+    )
+
+
+class Allocation(Base):
+    __tablename__ = "bed_allocations"
+    student_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    hostel_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    room_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    capacity: Mapped[int] = mapped_column(Integer)
+    bed: Mapped[int] = mapped_column(Integer)
+    assignment_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=new_id)
+    __table_args__ = (
+        UniqueConstraint("room_id", "bed", name="uq_room_bed"),
+        ForeignKeyConstraint(
+            ["student_id", "hostel_id"], ["students.user_id", "students.hostel_id"], name="fk_student_hostel"
+        ),
+        ForeignKeyConstraint(
+            ["room_id", "hostel_id", "capacity"],
+            ["rooms.id", "rooms.hostel_id", "rooms.capacity"],
+            onupdate="CASCADE",
+            name="fk_room_capacity",
+        ),
+        CheckConstraint("bed BETWEEN 1 AND capacity", name="ck_bed_range"),
+    )
+
+
+class LocationRule(Base):
+    """Append-only. Highest revision wins, including a suspension."""
+
+    __tablename__ = "location_rules"
+    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    polygon: Mapped[list] = mapped_column(JSONB)
+    bssids: Mapped[list] = mapped_column(JSONB)
+    max_accuracy_m: Mapped[int] = mapped_column(Integer)
+    max_age_s: Mapped[int] = mapped_column(Integer)
+    approved_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class LocationChallenge(Base):
+    __tablename__ = "location_challenges"
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id"), primary_key=True)
+    nonce: Mapped[uuid.UUID] = mapped_column(Uuid)
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id"))
+    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -1,0 +1,28 @@
+-- Run as the schema owner in the dedicated application database after migrations.
+-- Grant membership to a separate non-owner LOGIN provisioned by the operator.
+BEGIN;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='hostel_runtime') THEN
+        CREATE ROLE hostel_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+    END IF;
+END $$;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO hostel_runtime;
+GRANT SELECT (version_num) ON alembic_version TO hostel_runtime;
+GRANT SELECT, INSERT, UPDATE ON users, students, hostels, devices, otp_codes, refresh_tokens,
+    auth_limits, email_changes TO hostel_runtime;
+REVOKE UPDATE ON device_change_requests FROM hostel_runtime;
+GRANT SELECT, INSERT, UPDATE (status, decided_at, decided_by, decision_note) ON device_change_requests TO hostel_runtime;
+GRANT SELECT, INSERT, DELETE ON warden_hostels, survey_samples TO hostel_runtime;
+GRANT SELECT, INSERT, DELETE ON chief_categories, warden_blocks TO hostel_runtime;
+GRANT DELETE ON otp_codes, refresh_tokens, auth_limits, email_changes, device_change_requests TO hostel_runtime;
+GRANT SELECT, INSERT, UPDATE ON rooms TO hostel_runtime;
+GRANT SELECT, INSERT, UPDATE (name, active, revision) ON blocks TO hostel_runtime;
+GRANT SELECT, INSERT, UPDATE (name, active, revision) ON floors TO hostel_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON bed_allocations TO hostel_runtime;
+GRANT SELECT, INSERT ON audit_log TO hostel_runtime;
+GRANT SELECT, INSERT ON location_rules TO hostel_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON location_challenges TO hostel_runtime;
+GRANT USAGE ON SEQUENCE audit_log_id_seq TO hostel_runtime;
+COMMIT;

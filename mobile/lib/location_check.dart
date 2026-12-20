@@ -1,0 +1,69 @@
+import 'package:geolocator/geolocator.dart';
+import 'package:network_info_plus/network_info_plus.dart';
+
+import 'api.dart';
+import 'device_key.dart';
+
+Future<String> submitLocation(
+    Api api, String nonce, Position fix, String? accessPoint) async {
+  final lat = (fix.latitude * 1e7).round();
+  final lng = (fix.longitude * 1e7).round();
+  final accuracy = (fix.accuracy * 1000).ceil();
+  final stamp = fix.timestamp.millisecondsSinceEpoch;
+  final raw = accessPoint?.trim().toLowerCase() ?? '';
+  final ap =
+      RegExp(r'^(?:[a-f0-9]{2}:){5}[a-f0-9]{2}$').hasMatch(raw) ? raw : null;
+  final key = await DeviceKey.load();
+  final proof = await key.signBase64(
+      'location-v1|$nonce|$lat|$lng|$accuracy|$stamp|${fix.isMocked ? 1 : 0}|${ap ?? "-"}');
+  final response = await api.post('/location/verify', {
+    'nonce': nonce,
+    'lat_e7': lat,
+    'lng_e7': lng,
+    'accuracy_mm': accuracy,
+    'timestamp_ms': stamp,
+    'mock': fix.isMocked,
+    'bssid': ap,
+    'signature': proof,
+  });
+  return response['reason'] as String;
+}
+
+Future<String> checkLocation(Api api) async {
+  if (!await Geolocator.isLocationServiceEnabled())
+    return 'Turn on location services and try again.';
+  var permission = await Geolocator.checkPermission();
+  if (permission == LocationPermission.denied)
+    permission = await Geolocator.requestPermission();
+  if (permission != LocationPermission.always &&
+      permission != LocationPermission.whileInUse) {
+    return 'Allow precise location while using the app in phone settings.';
+  }
+  final challenge = await api.post('/location/challenge', {});
+  final fix = await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 25)));
+  if (!fix.accuracy.isFinite || fix.accuracy <= 0)
+    return 'GPS accuracy unavailable. Try again.';
+  String? wifi;
+  try {
+    wifi =
+        await NetworkInfo().getWifiBSSID().timeout(const Duration(seconds: 5));
+  } catch (_) {
+    // Missing Wi-Fi evidence cannot produce a pass.
+  }
+  final result = await submitLocation(api, challenge['nonce'], fix, wifi);
+  return const {
+        'VERIFIED': 'Location verified for this check only.',
+        'MOCK_LOCATION': 'Simulated location detected. Contact your warden.',
+        'STALE_FIX':
+            'Check your phone clock and try again for a fresh GPS reading.',
+        'LOW_ACCURACY': 'Weak GPS signal. Move closer to a window and retry.',
+        'BOUNDARY_UNCERTAIN': 'Too close to the boundary. Try farther inside.',
+        'OUTSIDE': 'Location is outside your assigned hostel.',
+        'WIFI_MISMATCH': 'Connect to the registered Wi-Fi in your hostel.',
+        'WIFI_UNAVAILABLE':
+            'Wi-Fi details unavailable. Check Wi-Fi and precise location permissions.',
+      }[result] ??
+      'Could not verify location. Contact your warden.';
+}

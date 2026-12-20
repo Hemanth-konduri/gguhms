@@ -1,0 +1,28 @@
+name: hostel_attendance
+description: Hostel attendance app for students and wardens.
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.5.1
+  http: ^1.2.1
+  flutter_secure_storage: ^9.2.2
+  cryptography: ^2.7.0
+  device_info_plus: ^10.1.0
+  geolocator: ^13.0.1
+  network_info_plus: ^6.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/ggu.png

@@ -1,0 +1,103 @@
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from .config import settings
+from .db import engine
+from .routers import (
+    administration,
+    audit_log,
+    auth,
+    devices,
+    hostels,
+    location,
+    rooms,
+    staff,
+    students,
+    survey,
+)
+
+settings.validate()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    if settings.environment == "production":
+        with engine.connect() as connection:
+            unsafe = connection.scalar(
+                text("""
+                SELECT has_schema_privilege('public','CREATE')
+                    OR has_table_privilege('audit_log','UPDATE,DELETE,TRUNCATE')
+                    OR has_column_privilege('device_change_requests','public_key','UPDATE')
+                    OR NOT has_table_privilege('audit_log','INSERT')
+            """)
+            )
+            if unsafe:
+                raise RuntimeError("Use a restricted application database login with runtime-grants.sql")
+    yield
+
+
+app = FastAPI(
+    lifespan=lifespan,
+    title="Hostel Attendance API",
+    version="0.2.0",
+    openapi_url=None if settings.environment == "production" else "/openapi.json",
+)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    return JSONResponse(
+        {"detail": [{"loc": e["loc"], "msg": "Invalid field"} for e in exc.errors()]}, status_code=422
+    )
+
+
+@app.exception_handler(IntegrityError)
+async def conflict(request, exc):
+    return JSONResponse({"detail": {"code": "CONFLICT", "message": "Record conflict."}}, status_code=409)
+
+
+@app.middleware("http")
+async def guard(request, call_next):
+    if settings.environment == "production" and request.url.scheme != "https":
+        return JSONResponse({"detail": "HTTPS required"}, status_code=400)
+    if request.method in ("PATCH", "POST", "PUT"):
+        limit = 11 * 1024 * 1024 if request.url.path.endswith("/students/import") else 65536
+        size = request.headers.get("content-length", "")
+        if (
+            not size.isdecimal()
+            or len(size) > 10
+            or "transfer-encoding" in request.headers
+            or int(size) > limit
+        ):
+            return JSONResponse({"detail": "Invalid request length"}, status_code=413)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if settings.environment == "production":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-Hostel-Client"],
+)
+
+api = APIRouter(prefix="/api/v1")
+for module in (administration, auth, hostels, rooms, staff, students, devices, audit_log, survey, location):
+    api.include_router(module.router)
+app.include_router(api)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
