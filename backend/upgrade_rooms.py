@@ -5,17 +5,24 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 
 def local_url():
-    path = Path(__file__).with_name(".env")
     raw = os.getenv("DATABASE_URL", "")
-    if not raw and path.is_file():
+    # Never redirect an explicit test or operator-supplied URL to the local owner.
+    if os.getenv("APP_ENV") != "test" and os.getenv("MIGRATION_DATABASE_URL"):
+        raw = os.environ["MIGRATION_DATABASE_URL"]
+    for filename in (".env.migrations", ".env"):
+        path = Path(__file__).with_name(filename)
+        if raw or not path.is_file():
+            continue
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             key, _, value = line.partition("=")
-            if key.strip() == "DATABASE_URL":
+            if key.strip() in {"DATABASE_URL", "MIGRATION_DATABASE_URL"}:
                 raw = value.strip().strip("'").strip('"')
                 break
     if not raw:
@@ -95,7 +102,17 @@ def main():
         db.execute(text("SELECT nonce FROM location_challenges LIMIT 0"))
         db.execute(text("SELECT id FROM rooms LIMIT 0"))
         db.execute(text("SELECT student_id FROM bed_allocations LIMIT 0"))
-    command.check(cfg)
+    # This helper deliberately targets the last housing revision. Compare its
+    # schema without requiring the optional Phase 3 consent migration.
+    from app.models import Base
+
+    def include_housing(obj, name, kind, reflected, other):
+        return kind != "table" or name not in {"spatial_ref_sys", "face_consents", "face_templates", "face_challenges", "identity_reviews", "alembic_version"}
+
+    with engine.connect() as db:
+        context = MigrationContext.configure(db, opts={"include_object": include_housing})
+        if compare_metadata(context, Base.metadata):
+            raise RuntimeError("Housing schema differs from the expected revision 0011.")
     print("Housing, location and staff access verified at revision 0011.")
 
 

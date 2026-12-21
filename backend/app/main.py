@@ -13,6 +13,7 @@ from .routers import (
     administration,
     audit_log,
     auth,
+    biometrics,
     coverage,
     devices,
     hostels,
@@ -28,11 +29,16 @@ settings.validate()
 
 @asynccontextmanager
 async def lifespan(app):
+    if settings.biometrics_enabled:
+        from .face import validate_setup
+
+        validate_setup()
     if settings.environment == "production":
         with engine.connect() as connection:
             unsafe = connection.scalar(
                 text("""
                 SELECT has_schema_privilege('public','CREATE')
+                    OR has_any_column_privilege('audit_log','UPDATE')
                     OR has_table_privilege('audit_log','UPDATE,DELETE,TRUNCATE')
                     OR has_column_privilege('device_change_requests','public_key','UPDATE')
                     OR NOT has_table_privilege('audit_log','INSERT')
@@ -40,7 +46,7 @@ async def lifespan(app):
                     OR has_table_privilege('placement_events','DELETE,TRUNCATE')
                     OR has_any_column_privilege('placement_events','INSERT,UPDATE')
                     OR EXISTS (
-                        SELECT 1 FROM (VALUES ('warden_coverage'), ('coverage_cancellations'), ('block_location_rules')) AS t(tbl)
+                        SELECT 1 FROM (VALUES ('face_consents'), ('warden_coverage'), ('coverage_cancellations'), ('block_location_rules'), ('location_rules')) AS t(tbl)
                         WHERE has_table_privilege(tbl,'DELETE,TRUNCATE')
                            OR has_any_column_privilege(tbl,'UPDATE')
                            OR NOT has_table_privilege(tbl,'SELECT')
@@ -77,8 +83,20 @@ async def conflict(request, exc):
 async def guard(request, call_next):
     if settings.environment == "production" and request.url.scheme != "https":
         return JSONResponse({"detail": "HTTPS required"}, status_code=400)
+    if settings.mail_provider == "disabled" and request.url.path.startswith("/api/v1/auth/otp/"):
+        return JSONResponse(
+            {
+                "detail": {
+                    "code": "MAIL_UNAVAILABLE",
+                    "message": "Sign-in is paused until email delivery is configured.",
+                }
+            },
+            status_code=503,
+        )
     if request.method in ("PATCH", "POST", "PUT"):
         limit = 11 * 1024 * 1024 if request.url.path.endswith("/students/import") else 65536
+        if settings.biometrics_enabled and request.url.path == "/api/v1/biometrics/capture":
+            limit = 1800000
         size = request.headers.get("content-length", "")
         if (
             not size.isdecimal()
@@ -107,6 +125,7 @@ api = APIRouter(prefix="/api/v1")
 for module in (
     administration,
     auth,
+    biometrics,
     coverage,
     hostels,
     rooms,
@@ -119,6 +138,11 @@ for module in (
 ):
     api.include_router(module.router)
 app.include_router(api)
+
+
+@app.get("/api/v1/sign-in-status")
+def sign_in_status():
+    return {"available": settings.mail_provider != "disabled"}
 
 
 @app.get("/health")

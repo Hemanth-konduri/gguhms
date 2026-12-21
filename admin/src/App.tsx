@@ -52,6 +52,8 @@ import {
   date,
 } from "./ui";
 import Students, { StudentForm, ImportForm, Profile } from "./Students";
+import { Identity } from "./Identity";
+import { BadgeCheck } from "lucide-react";
 import { Coverage, indiaTime } from "./Coverage";
 import { CalendarClock } from "lucide-react";
 import { StaffResult } from "./Manage";
@@ -76,6 +78,7 @@ const icons = {
   Coverage: CalendarClock,
   "Rooms & beds": BedDouble,
   Devices: SmartphoneNfc,
+  Identity: BadgeCheck,
   "Phone changes": Smartphone,
   "Pilot survey": MapPinned,
   "Location rules": LocateFixed,
@@ -143,7 +146,8 @@ function ScopedSummary() {
             <div>
               <strong>
                 {data.occupied_beds.toLocaleString("en-IN")} /{" "}
-                {data.capacity_total.toLocaleString("en-IN")} beds occupied ({pct}
+                {data.capacity_total.toLocaleString("en-IN")} beds occupied (
+                {pct}
                 %)
               </strong>
               <div className="bar">
@@ -727,6 +731,7 @@ function Dashboard({
     Hostels: <Hostels />,
     Blocks: <Blocks key={filter} />,
     "Rooms & beds": <Rooms key={filter} />,
+    Identity: <Identity />,
     "Phone changes": <Requests />,
     "Audit log": admin && <Audit key={filter} />,
     "Pilot survey": <Survey key={revision} />,

@@ -26,5 +26,17 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON bed_allocations TO hostel_runtime;
 GRANT SELECT, INSERT ON audit_log TO hostel_runtime;
 GRANT SELECT, INSERT ON location_rules, block_location_rules TO hostel_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON location_challenges TO hostel_runtime;
+-- A Phase 2B database can be provisioned before the consent migration.
+DO $$
+BEGIN
+    IF to_regclass('public.identity_reviews') IS NOT NULL THEN
+        GRANT SELECT, INSERT, UPDATE (status, decided_at, decided_by, outcome) ON public.identity_reviews TO hostel_runtime;
+        GRANT SELECT, INSERT, DELETE ON public.face_templates, public.face_challenges TO hostel_runtime;
+    END IF;
+    IF to_regclass('public.face_consents') IS NOT NULL THEN
+        GRANT SELECT, INSERT ON public.face_consents TO hostel_runtime;
+        GRANT USAGE ON SEQUENCE public.face_consents_id_seq TO hostel_runtime;
+    END IF;
+END $$;
 GRANT USAGE ON SEQUENCE audit_log_id_seq TO hostel_runtime;
 COMMIT;

@@ -313,7 +313,7 @@ function StaffForm({
               <input
                 type="checkbox"
                 checked={selectedHostels.includes(h.id)}
-                disabled={!blockOptions}
+                disabled={!blockOptions || (!h.active && !selectedHostels.includes(h.id))}
                 onChange={() => toggleHostel(h.id)}
               />
               {h.name}
@@ -339,7 +339,7 @@ function StaffForm({
                       <label className="check" key={b.id}>
                         <input
                           type="checkbox"
-                          disabled={wholeSelected}
+                          disabled={wholeSelected || ((!h.active || !b.active) && !selectedBlocks.includes(b.id))}
                           checked={
                             wholeSelected || selectedBlocks.includes(b.id)
                           }

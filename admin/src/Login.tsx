@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, ArrowLeft, ShieldCheck, Mail } from "lucide-react";
-import { post, Session } from "./api";
+import { BASE, post, Session } from "./api";
 import { Password, message } from "./ui";
 
 export default function Login({
@@ -15,6 +15,21 @@ export default function Login({
     [hint, setHint] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const [available, setAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(BASE + "/sign-in-status", {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then(async (response) =>
+        setAvailable(response.ok && (await response.json()).available === true),
+      )
+      .catch(() => {
+        if (!controller.signal.aborted) setAvailable(false);
+      });
+    return () => controller.abort();
+  }, []);
   return (
     <div className="login">
       <div className="poster">
@@ -31,7 +46,7 @@ export default function Login({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (busy) return;
+            if (busy || !available) return;
             const f = new FormData(e.currentTarget);
             setError("");
             setBusy(true);
@@ -71,7 +86,12 @@ export default function Login({
                 ? "Password changed. Sign in with your new password."
                 : "Use your university account to continue."}
           </p>
-          {verify ? (
+          {available === false ? (
+            <p role="status">
+              Sign-in is temporarily unavailable while the university sets up
+              this service. Please try again later.
+            </p>
+          ) : verify ? (
             <>
               <label>
                 Verification code
@@ -115,7 +135,7 @@ export default function Login({
               {error}
             </div>
           )}
-          <button className="primary" disabled={busy}>
+          <button className="primary" disabled={busy || !available}>
             {busy ? "Please wait…" : verify ? "Sign in" : "Continue"}
             <ArrowRight />
           </button>
@@ -134,7 +154,9 @@ export default function Login({
           ) : (
             <small>
               <ShieldCheck />
-              We’ll send a code to your university email.
+              {available
+                ? "We’ll send a code to your university email."
+                : "Access is limited to authorized staff."}
             </small>
           )}
         </form>

@@ -5,7 +5,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import housing
+from .. import coverage_policy, housing
 from ..db import get_db
 from ..deps import allowed_hostel_ids, audit, err, require_roles, scope
 from ..housing import active, label
@@ -14,7 +14,6 @@ from ..models import (
     Allocation,
     Block,
     Coverage,
-    CoverageCancellation,
     Device,
     Floor,
     Hostel,
@@ -33,8 +32,14 @@ router = APIRouter(prefix="/hostels", tags=["hostels"])
 def hostel_dashboard(user: User = Depends(require_roles(*STAFF_ROLES)), db: Session = Depends(get_db)):
     """Scoped live housing, category and temporary coverage summary for any staff role."""
     s = scope(user, db)
-    allowed = s.visible()
-    blocks_q = select(func.count(Block.id)).where(Block.active, s.predicate(Block))
+    visible = s.visible()
+    hostels = select(Hostel.id).where(Hostel.active)
+    if visible is not None:
+        hostels = hostels.where(Hostel.id.in_(visible))
+    allowed = list(db.scalars(hostels.order_by(Hostel.id).with_for_update(read=True)))
+    blocks_q = select(func.count(Block.id)).where(
+        Block.active, Block.hostel_id.in_(allowed), s.predicate(Block)
+    )
     blocks_count = db.scalar(blocks_q) or 0
 
     rooms_enabled = housing.installed(db)
@@ -43,13 +48,18 @@ def hostel_dashboard(user: User = Depends(require_roles(*STAFF_ROLES)), db: Sess
     occupied_beds = 0
     unassigned_students = 0
     if rooms_enabled:
-        rooms_count = db.scalar(select(func.count(Room.id)).where(s.predicate(Room))) or 0
-        capacity_total = db.scalar(select(func.sum(Room.capacity)).where(s.predicate(Room))) or 0
+        rooms_count = (
+            db.scalar(select(func.count(Room.id)).where(Room.hostel_id.in_(allowed), s.predicate(Room))) or 0
+        )
+        capacity_total = (
+            db.scalar(select(func.sum(Room.capacity)).where(Room.hostel_id.in_(allowed), s.predicate(Room)))
+            or 0
+        )
         occupied_beds = (
             db.scalar(
                 select(func.count(Allocation.student_id))
                 .join(Room, Room.id == Allocation.room_id)
-                .where(s.predicate(Room))
+                .where(Room.hostel_id.in_(allowed), s.predicate(Room))
             )
             or 0
         )
@@ -58,6 +68,7 @@ def hostel_dashboard(user: User = Depends(require_roles(*STAFF_ROLES)), db: Sess
             db.scalar(
                 select(func.count(Student.user_id)).where(
                     Student.left_on.is_(None),
+                    Student.hostel_id.in_(allowed),
                     s.predicate(Student),
                     ~has_bed,
                 )
@@ -68,8 +79,7 @@ def hostel_dashboard(user: User = Depends(require_roles(*STAFF_ROLES)), db: Sess
     categories: dict[str, dict[str, int]] = {}
     for cat in ("boys", "girls"):
         hq = select(Hostel.id).where(Hostel.active, Hostel.category == cat)
-        if allowed is not None:
-            hq = hq.where(Hostel.id.in_(allowed))
+        hq = hq.where(Hostel.id.in_(allowed))
         hostel_count = db.scalar(select(func.count()).select_from(hq.subquery())) or 0
         student_count = (
             db.scalar(
@@ -79,6 +89,7 @@ def hostel_dashboard(user: User = Depends(require_roles(*STAFF_ROLES)), db: Sess
                     Hostel.active,
                     Hostel.category == cat,
                     Student.left_on.is_(None),
+                    Student.hostel_id.in_(allowed),
                     s.predicate(Student),
                 )
             )
@@ -114,7 +125,6 @@ def hostel_dashboard(user: User = Depends(require_roles(*STAFF_ROLES)), db: Sess
             }
 
     stamp = now()
-    cancelled = select(CoverageCancellation.coverage_id)
     active_covers = []
     if user.role == "warden":
         rows = db.execute(
@@ -122,9 +132,7 @@ def hostel_dashboard(user: User = Depends(require_roles(*STAFF_ROLES)), db: Sess
             .join(Hostel, Hostel.id == Coverage.hostel_id)
             .where(
                 Coverage.warden_id == user.id,
-                Coverage.id.not_in(cancelled),
-                Coverage.starts_at <= stamp,
-                Coverage.ends_at > stamp,
+                coverage_policy.active_at(stamp),
             )
             .order_by(Coverage.ends_at)
         ).mappings()

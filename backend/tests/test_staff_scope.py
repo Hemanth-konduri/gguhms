@@ -219,3 +219,54 @@ def test_mixed_assignments(client, admin, world, blocks):
         == 200
     )
     assert client.get(API + "/administration/overview", headers=admin).json()["unassigned"] == []
+
+
+def test_inactive_hostel_scope_and_dashboard(client, admin, world, blocks):
+    from .test_location import policy
+    from .test_rooms import MOVE, add
+
+    hid = world["a"]["id"]
+    sid = world["student"]["id"]
+    chief = login(client, admin, "boys-dashboard", "chief_warden", categories=["boys"])
+    partial = login(client, admin, "block-dashboard", block_ids=[blocks["A"]])
+    dashboard = HOSTELS + "/dashboard"
+    overview = API + "/administration/overview"
+    for code in ("A", "B"):
+        assert (
+            client.post(
+                f"{ROOMS}/{hid}/floors", headers=admin, json={"block": code, "name": "Ground", "level": 0}
+            ).status_code
+            == 201
+        )
+        assert add(client, admin, hid, block=code).status_code == 201
+    assert client.post(f"{ROOMS}/{hid}/assign/{sid}", headers=admin, json=MOVE).status_code == 200
+    path = f"{API}/location/rules/{hid}?block_id=" + blocks["A"]
+    assert client.post(path, headers=admin, json=policy()).status_code == 201
+    assert client.get(overview, headers=admin).json()["location_ready_blocks"] == 1
+    for headers, expected in [(chief, 2), (world["wa"], 2), (partial, 1)]:
+        summary = client.get(dashboard, headers=headers).json()
+        assert summary["blocks_count"] == summary["rooms_count"] == expected
+        assert summary["capacity_total"] == expected * 2
+        assert summary["occupied_beds"] == 1
+        assert set(summary["by_category"]) == {"boys"}
+    assert client.patch(HOSTELS + "/" + hid, headers=admin, json={"active": False}).status_code == 200
+    for headers in [chief, world["wa"], partial]:
+        assert client.get(HOSTELS, headers=headers).json() == []
+        assert client.get(STUDENTS, headers=headers).json()["total"] == 0
+        assert client.get(path, headers=headers).status_code == 403
+        assert client.get(dashboard, headers=headers).json()["by_category"] == {}
+    assert client.get(API + "/auth/me", headers=partial).json()["block_ids"] == []
+    assert create(client, admin, "warden", "inactive", block_ids=[blocks["A"]]).status_code == 400
+    assert create(client, admin, "warden", "inactive-parent", hostel_ids=[hid]).status_code == 400
+    totals = client.get(overview, headers=admin).json()
+    for field in (
+        "rooms_total",
+        "occupied_beds",
+        "blocks_active",
+        "floors_active",
+        "capacity_total",
+        "location_ready_blocks",
+        "location_total_blocks",
+    ):
+        assert totals[field] == 0
+    assert client.get(dashboard, headers=admin).json()["capacity_total"] == 0

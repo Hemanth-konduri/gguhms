@@ -124,9 +124,10 @@ def scope(user: User, db: Session) -> Scope:
     ):
         raise err(401, "SESSION_ENDED", "Please sign in again.")
     result = Scope()
+    active_hostels = select(Hostel.id).where(Hostel.active)
     if user.role == "chief_warden":
         categories = select(ChiefCategory.category).where(ChiefCategory.chief_id == user.id)
-        result = Scope(whole=frozenset(db.scalars(select(Hostel.id).where(Hostel.category.in_(categories)))))
+        result = Scope(whole=frozenset(db.scalars(active_hostels.where(Hostel.category.in_(categories)))))
     if user.role == "warden":
         temporary = coverage_policy.active_for(db, user.id)
         if temporary:
@@ -139,11 +140,17 @@ def scope(user: User, db: Session) -> Scope:
                 if any(c.id not in current for c in temporary):
                     raise err(409, "COVERAGE_CHANGED", "Temporary access changed. Refresh and try again.")
 
-        whole = frozenset(db.scalars(select(WardenHostel.hostel_id).where(WardenHostel.warden_id == user.id)))
+        whole = frozenset(
+            db.scalars(
+                select(WardenHostel.hostel_id).where(
+                    WardenHostel.warden_id == user.id, WardenHostel.hostel_id.in_(active_hostels)
+                )
+            )
+        )
         rows = db.execute(
             select(Block.hostel_id, Block.code)
             .join(WardenBlock, WardenBlock.block_id == Block.id)
-            .where(WardenBlock.warden_id == user.id, Block.active)
+            .where(WardenBlock.warden_id == user.id, Block.active, Block.hostel_id.in_(active_hostels))
         )
         result = Scope(
             whole=whole.union(c.hostel_id for c in temporary if c.block is None),

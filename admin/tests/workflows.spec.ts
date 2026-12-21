@@ -160,7 +160,25 @@ test("GGU administration on disposable test data", async ({ page }) => {
     },
   });
   expect(verification.ok()).toBeTruthy();
+  const check = await phone.request.post(
+    "http://127.0.0.1:8107/api/v1/biometrics/reviews",
+    {
+      headers: {
+        Authorization: "Bearer " + (await verification.json()).access_token,
+      },
+      data: { kind: "manual" },
+    },
+  );
+  expect(check.ok()).toBeTruthy();
   await phone.close();
+  await button("Identity").click();
+  await button("Review request").click();
+  await dialog.getByRole("combobox").selectOption("confirmed");
+  await field("Message to student").fill("University ID checked");
+  await form("Save decision");
+  await expect(page.getByText("No matching identity requests")).toBeVisible();
+  await page.getByLabel("Review status").selectOption("confirmed");
+  await expect(page.getByText("University ID checked")).toBeVisible();
   await button("Devices").click();
   await expect(page.locator("tbody")).toContainText("Test phone");
   await page.getByPlaceholder("Name, roll number or model").fill("23CSE001");
@@ -354,7 +372,7 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await expect(page.getByText("No matching phone changes")).toBeVisible();
   await button("System").click();
   await expect(page.getByText("Database record summary")).toBeVisible();
-  await expect(page.getByText(/Active \(schema revision 0011\)/)).toBeVisible();
+  await expect(page.getByText(/Active \(schema revision 0013\)/)).toBeVisible();
   await snap("system");
   const findResult = async (term: string, group: string) => {
     await button("Global search").click();
@@ -433,7 +451,12 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await expect(button("Devices")).toHaveCount(0);
   await expect(button("System")).toHaveCount(0);
   await expect(page.locator(".operations")).toHaveCount(0);
-  await expect(page.locator(".distribution")).toHaveCount(1);
+  const hostelRows = page
+    .locator(".distribution")
+    .filter({ has: page.locator(".code") });
+  await expect(hostelRows).toHaveCount(1);
+  await expect(hostelRows).toContainText("Boys Hostel 2");
+  await expect(page.getByText(/beds occupied \(/).first()).toBeVisible();
   await button("Students").click();
   await expect(page.locator("tbody tr")).toHaveCount(1);
   await button("Aarav Kumar").click();
@@ -450,10 +473,8 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await form("Sign out");
   await login("chief@test.edu", "local-test-only");
   await expect(button("Coverage")).toHaveCount(0);
-  await expect(page.locator(".distribution")).toHaveCount(2);
-  await expect(page.locator(".distribution").first()).toContainText(
-    "Girls Hostel",
-  );
+  await expect(hostelRows).toHaveCount(2);
+  await expect(hostelRows.first()).toContainText("Girls Hostel");
   await button("Students").click();
   await expect(button("Add student")).toHaveCount(0);
   await expect(button("Aarav Kumar")).toHaveCount(0);

@@ -73,6 +73,12 @@ Open **Devices** to search by student, roll number or phone model. Filter by cur
 
 Use **Ctrl+K** to find a page or hostel. Super Admin can also open specific student, staff and phone records. The student profile includes device history and a registration timeline. Staff profiles include activity and session revocation. **Audit log** includes the security center and filtered CSV exports of up to 5,000 events. **System** displays health checks and read-only policy settings. Manage policy values through the server configuration.
 
+### Phase 2B.7 — Dashboard and local access
+
+Use **Overview** to check occupancy and category totals for assigned active hostels and blocks. Super Admin can review location rule readiness, staffing gaps and scheduled coverage. Deactivation suspends permanent staff access. Review existing grants before reactivation.
+
+The local API uses `DATABASE_URL` in `backend/.env`. Keep the owner connection in `backend/.env.migrations` under `MIGRATION_DATABASE_URL`. Run the housing helper from a fresh shell without a database URL override. It targets 0011. Full test environments migrate to the repository head.
+
 ### Phase 2B.5 — Student allocation and placement history
 
 1. In **Students**, choose a hostel and filter by block. The roster and profile show the confirmed floor and bed. A room label by itself is provisional. Open **Rooms & beds → Review students** to resolve missing beds.
@@ -100,7 +106,7 @@ These assignments remain until changed. Block-only staff cannot operate the host
 
 ### Phase 2B.2 — Floors, rooms and beds
 
-For an existing Windows development database at revision 0003 through 0010, back up the database, verify restoration and use the terminal configured with its local migration-owner `DATABASE_URL`. The helper can also read that setting from `backend/.env` if the variable is unset. Run this from the project root.
+For an existing Windows development database at revision 0003 through 0010, back up the database, verify restoration and use the terminal configured with its local migration-owner `DATABASE_URL`. The helper reads the separate migration file first when the shell has no URL override. Older installations can use the owner URL from `backend/.env` until credentials are separated. Run this from the project root.
 
 ```powershell
 .\.venv\Scripts\python.exe .\backend\upgrade_rooms.py
@@ -266,8 +272,8 @@ All paths start with `/api/v1`. Full details at `/docs`.
 | 1B.3. Device acceptance | Verify physical phones, real OTP delivery and HTTPS staging | Test devices and staging access |
 | 1C. Super Admin | Overview, room inventory, student history, staff permissions, devices, audit, system health and search implemented | Confirm hostel layout, capacities and policy settings |
 | 2. Boundary and location | Local pilot implemented | Field measurements, IT-approved BSSIDs, PostGIS validation and satellite map acceptance |
-| 2B. Hostel hierarchy | Categories, blocks, floors, occupancy and staff access, placements and block location rules through 2B.6 | Review campus inventory, staff scope and block-specific rules before rollout |
-| 3. Face | Consent, enrolment, liveness, matching | Decision on the face model or SDK; consent notice approved by legal counsel |
+| 2B. Hostel hierarchy | Categories, blocks, floors, occupancy and staff access, placements and block location rules and dashboards through 2B.7 | Review campus inventory, staff scope and block-specific rules before rollout |
+| 3. Identity | [Consent, in-person review, appeals, local face pilot](PHASE3.md) | Face collection disabled pending approval, independent liveness evaluation and field validation |
 | 4. Roll calls and marking | Schedules, marking flow, Play Integrity / App Attest, hardware key | Google Play Console and Apple Developer accounts |
 | 5. Reports | Dashboard, PDF and Excel exports, absentee email | Report formats you want to match |
 | 6. Notifications and student view | Push, calendar, monthly summary, Telugu and Hindi text | Firebase project |

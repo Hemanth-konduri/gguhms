@@ -413,3 +413,60 @@ class PlacementEvent(Base):
     room: Mapped[str] = mapped_column(String(20))
     bed: Mapped[int] = mapped_column(Integer)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("clock_timestamp()"))
+
+
+class FaceConsent(Base):
+    """Append-only record of student biometric consent and withdrawal decisions."""
+
+    __tablename__ = "face_consents"
+    __table_args__ = (
+        CheckConstraint("decision IN ('granted','withdrawn')", name="ck_face_consent_decision"),
+        CheckConstraint("channel IN ('mobile','admin_recorded')", name="ck_face_consent_channel"),
+        CheckConstraint("btrim(consent_version) <> ''", name="ck_face_consent_version"),
+        Index("ix_face_consent_student_id", "student_id", "id"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id", ondelete="CASCADE"))
+    decision: Mapped[str] = mapped_column(String(12))  # granted | withdrawn
+    consent_version: Mapped[str] = mapped_column(String(20))
+    channel: Mapped[str] = mapped_column(String(20))  # mobile | admin_recorded
+    recorded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str | None] = mapped_column(String(240))
+    ip: Mapped[str | None] = mapped_column(String(45))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class IdentityReview(Base):
+    __tablename__ = "identity_reviews"
+    __table_args__ = (
+        CheckConstraint("kind IN ('manual','appeal','enrollment')", name="ck_review_kind"),
+        CheckConstraint("status IN ('pending','confirmed','declined','cancelled')", name="ck_review_status"),
+        Index("uq_review_pending", "student_id", unique=True, postgresql_where=text("status='pending'")),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id"))
+    kind: Mapped[str] = mapped_column(String(12))
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    outcome: Mapped[str | None] = mapped_column(String(240))
+
+
+class FaceTemplate(Base):
+    __tablename__ = "face_templates"
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id"), primary_key=True)
+    consent_id: Mapped[int] = mapped_column(ForeignKey("face_consents.id"))
+    review_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("identity_reviews.id"))
+    ciphertext: Mapped[bytes]
+
+
+class FaceChallenge(Base):
+    __tablename__ = "face_challenges"
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id"), primary_key=True)
+    nonce: Mapped[uuid.UUID] = mapped_column(Uuid, default=new_id)
+    session_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    consent_id: Mapped[int] = mapped_column(ForeignKey("face_consents.id"))
+    purpose: Mapped[str] = mapped_column(String(8))
+    poses: Mapped[str] = mapped_column(String(40))
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

@@ -19,6 +19,7 @@ from .. import housing
 from ..config import settings
 from ..db import get_db
 from ..deps import allowed_hostel_ids, audit, err, require_roles, scope
+from ..identity import clear_identity
 from ..lifecycle import invalidate, invalidate_location, lock_user, throttle
 from ..models import (
     STAFF_ROLES,
@@ -634,6 +635,7 @@ def transfer_student(
     housing.verify_assignment(db, s, body.expected_assignment)
     before = housing.position(db, s)
     housing.release(db, s)
+    clear_identity(db, s, leaving=True)
     invalidate(db, s.user_id)
     s.hostel_id, s.block, s.room = body.hostel_id, body.block, body.room
     db.flush()
@@ -660,13 +662,14 @@ def exit_student(
     user: User = Depends(require_roles(*WRITE_ROLES)),
     db: Session = Depends(get_db),
 ):
-    """Student leaves the hostel: login stops at once. Phase 3 adds face-data deletion here."""
+    """Student leaves the hostel: login stops at once. Delete the face template and close outstanding requests."""
     s = _get_scoped(db, user, student_id)
     if s.left_on is None:
         housing.lock_hostels(db, s.hostel_id)
         housing.verify_assignment(db, s, body.expected_assignment if body else None)
         before = housing.position(db, s)
         housing.release(db, s)
+        clear_identity(db, s, leaving=True)
         s.left_on = date.today()
         _revoke_device_and_sessions(db, s.user_id)
         audit(

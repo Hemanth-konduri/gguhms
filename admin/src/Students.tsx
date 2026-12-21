@@ -351,6 +351,7 @@ function Placements({ path }: { path: string }) {
   );
 }
 
+import { Consent } from "./Identity";
 export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
   const { admin, write, hostels, open, done } = useDesk();
   const [tab, setTab] = useState<
@@ -459,6 +460,7 @@ export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
           <div className="profileSections">
             <section>
               <h3>Housing &amp; enrolment</h3>
+              {!s.left_on && <Consent id={id} />}
               <dl>
                 {Object.entries({
                   "Roll number": s.roll_number,

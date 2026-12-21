@@ -7,6 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select, text
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from .. import coverage_policy, housing
@@ -79,6 +80,9 @@ def overview(db: Session = Depends(get_db)):
         .order_by(AuditLog.id.desc())
         .limit(5)
     )
+    active_ids = list(
+        db.scalars(select(Hostel.id).where(Hostel.active).order_by(Hostel.id).with_for_update(read=True))
+    )
     rooms_enabled = housing.installed(db)
     boys_hostels = (
         db.scalar(select(func.count(Hostel.id)).where(Hostel.active, Hostel.category == "boys")) or 0
@@ -86,14 +90,33 @@ def overview(db: Session = Depends(get_db)):
     girls_hostels = (
         db.scalar(select(func.count(Hostel.id)).where(Hostel.active, Hostel.category == "girls")) or 0
     )
-    blocks_active = db.scalar(select(func.count(Block.id)).where(Block.active)) or 0
-    floors_active = db.scalar(select(func.count(Floor.id)).where(Floor.active)) or 0
-    rooms_total = (db.scalar(select(func.count(Room.id))) or 0) if rooms_enabled else 0
-    capacity_total = (db.scalar(select(func.sum(Room.capacity))) or 0) if rooms_enabled else 0
-    occupied_beds = (db.scalar(select(func.count(Allocation.student_id))) or 0) if rooms_enabled else 0
+    blocks_active = (
+        db.scalar(select(func.count(Block.id)).where(Block.active, Block.hostel_id.in_(active_ids))) or 0
+    )
+    floors_active = (
+        db.scalar(select(func.count(Floor.id)).where(Floor.active, Floor.hostel_id.in_(active_ids))) or 0
+    )
+    rooms_total = (
+        db.scalar(select(func.count(Room.id)).where(Room.hostel_id.in_(active_ids))) if rooms_enabled else 0
+    )
+    capacity_total = (
+        (db.scalar(select(func.sum(Room.capacity)).where(Room.hostel_id.in_(active_ids))) or 0)
+        if rooms_enabled
+        else 0
+    )
+    occupied_beds = (
+        db.scalar(select(func.count(Allocation.student_id)).where(Allocation.hostel_id.in_(active_ids)))
+        if rooms_enabled
+        else 0
+    )
     has_bed = select(Allocation.student_id).where(Allocation.student_id == Student.user_id).exists()
     unassigned_students = (
-        db.scalar(select(func.count(Student.user_id)).where(Student.left_on.is_(None), ~has_bed)) or 0
+        db.scalar(
+            select(func.count(Student.user_id)).where(
+                Student.left_on.is_(None), Student.hostel_id.in_(active_ids), ~has_bed
+            )
+        )
+        or 0
         if rooms_enabled
         else 0
     )
@@ -101,9 +124,7 @@ def overview(db: Session = Depends(get_db)):
     active_coverage = (
         db.scalar(
             select(func.count(Coverage.id)).where(
-                Coverage.id.not_in(cancelled),
-                Coverage.starts_at <= stamp,
-                Coverage.ends_at > stamp,
+                coverage_policy.active_at(stamp),
             )
         )
         or 0
@@ -122,7 +143,7 @@ def overview(db: Session = Depends(get_db)):
             BlockLocationRule.block_id,
             BlockLocationRule.enabled,
         )
-        .distinct(BlockLocationRule.block_id)
+        .ext(distinct_on(BlockLocationRule.block_id))
         .order_by(BlockLocationRule.block_id, BlockLocationRule.version.desc())
         .subquery()
     )
@@ -130,7 +151,7 @@ def overview(db: Session = Depends(get_db)):
         db.scalar(
             select(func.count(Block.id))
             .join(latest_block_rule, latest_block_rule.c.block_id == Block.id)
-            .where(Block.active, latest_block_rule.c.enabled.is_(True))
+            .where(Block.active, Block.hostel_id.in_(active_ids), latest_block_rule.c.enabled.is_(True))
         )
         or 0
     )
@@ -260,7 +281,9 @@ def system_health(db: Session = Depends(get_db)):
 
     rooms_enabled = housing.installed(db)
     rooms_total = (db.scalar(select(func.count(Room.id))) or 0) if rooms_enabled else 0
-    smtp_configured = bool(settings.smtp_host.strip())
+    smtp_configured = settings.mail_provider in ("brevo", "gmail") or (
+        settings.mail_provider == "smtp" and bool(settings.smtp_host.strip())
+    )
     smtp_domain = settings.smtp_from.split("@", 1)[1] if "@" in settings.smtp_from else ""
 
     checks = [
@@ -291,9 +314,7 @@ def system_health(db: Session = Depends(get_db)):
             "name": "Email / SMTP delivery",
             "status": "ok" if smtp_configured else "warn",
             "detail": (
-                f"Configured (sender domain: {smtp_domain})"
-                if smtp_configured
-                else "Not configured (development delivery only)"
+                f"Configured (sender domain: {smtp_domain})" if smtp_configured else "Delivery unavailable"
             ),
         },
         {

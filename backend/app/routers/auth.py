@@ -17,6 +17,7 @@ from ..lifecycle import cancel_pending, invalidate, lock_user, throttle
 from ..models import (
     STAFF_ROLES,
     Allocation,
+    Block,
     ChiefCategory,
     Device,
     DeviceChangeRequest,
@@ -334,10 +335,19 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
         ]
         out["server_time"] = coverage_policy.now()
         out["block_ids"] = list(
-            db.scalars(select(WardenBlock.block_id).where(WardenBlock.warden_id == user.id))
+            db.scalars(
+                select(WardenBlock.block_id)
+                .join(Block, Block.id == WardenBlock.block_id)
+                .join(Hostel, Hostel.id == Block.hostel_id)
+                .where(WardenBlock.warden_id == user.id, Block.active, Hostel.active)
+            )
         )
         out["hostel_ids"] = list(
-            db.scalars(select(WardenHostel.hostel_id).where(WardenHostel.warden_id == user.id))
+            db.scalars(
+                select(WardenHostel.hostel_id)
+                .join(Hostel, Hostel.id == WardenHostel.hostel_id)
+                .where(WardenHostel.warden_id == user.id, Hostel.active)
+            )
         )
     elif user.role == "chief_warden":
         out["categories"] = list(

@@ -354,7 +354,7 @@ def test_chief_and_cross_hostel_matrix(client, world, admin):
     chief = {
         "name": "Chief",
         "role": "chief_warden",
-        "categories":["boys","girls"],
+        "categories": ["boys", "girls"],
         "email": "chief@test.edu",
         "password": "chief-password-1",
     }
@@ -420,3 +420,41 @@ def test_immutable_request_fields():
 def test_email_change_needs_delivery(client, world, admin):
     path = API + "/students/" + world["student"]["id"] + "/email-change"
     assert client.post(path, headers=admin, json={"email": "other@test.edu"}).status_code == 503
+
+
+def test_disabled_delivery(client, monkeypatch):
+    monkeypatch.setattr(settings, "mail_provider", "disabled")
+    assert client.get(API + "/sign-in-status").json() == {"available": False}
+    assert client.post(AUTH + "/otp/request", json=LOGIN).status_code == 503
+    assert verify(client, "123456").status_code == 503
+
+
+def test_gmail_delivery(client, monkeypatch):
+    monkeypatch.setattr(settings, "dev_mode", False)
+    monkeypatch.setattr(settings, "mail_provider", "gmail")
+    monkeypatch.setattr(settings, "smtp_user", "sender@example.org")
+    monkeypatch.setattr(settings, "smtp_password", "test pass")
+    with patch("app.notify.smtplib.SMTP") as smtp:
+        assert client.post(AUTH + "/otp/request", json=LOGIN).json() == {"sent": True}
+        smtp.assert_called_once_with("smtp.gmail.com", 587, timeout=10)
+        channel = smtp.return_value.__enter__.return_value
+        channel.starttls.assert_called_once()
+        channel.login.assert_called_once_with("sender@example.org", "testpass")
+
+
+@pytest.mark.parametrize("status", [201, 401, 302])
+def test_brevo(client, monkeypatch, status, caplog):
+    monkeypatch.setattr(settings, "dev_mode", False)
+    monkeypatch.setattr(settings, "mail_provider", "brevo")
+    monkeypatch.setattr(settings, "brevo_api_key", "test-key")
+    monkeypatch.setattr(auth, "new_otp", lambda: "952734")
+    with patch("app.notify.http.client.HTTPSConnection") as conn:
+        conn.return_value.getresponse.return_value.status = status
+        result = client.post(AUTH + "/otp/request", json=LOGIN)
+        assert result.status_code == (200 if status == 201 else 503)
+        conn.assert_called_once_with("api.brevo.com", timeout=10)
+        method, url, data, headers = conn.return_value.request.call_args.args
+        assert (method, url) == ("POST", "/v3/smtp/email")
+        assert ADMIN_EMAIL in data and "952734" in data and headers["api-key"] == "test-key"
+        assert "952734" not in result.text + caplog.text
+        assert verify(client, "952734").status_code == (200 if status == 201 else 401)

@@ -24,11 +24,18 @@ class Settings:
     cors_origins = tuple(
         o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()
     )
+    mail_provider = os.getenv("MAIL_PROVIDER", "smtp").strip().lower()
+    brevo_api_key = os.getenv("BREVO_API_KEY", "").strip()
     smtp_host: str = os.getenv("SMTP_HOST", "")
     smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
     smtp_user: str = os.getenv("SMTP_USER", "")
     smtp_password: str = os.getenv("SMTP_PASSWORD", "")
     smtp_from: str = os.getenv("SMTP_FROM", "hostel-attendance@example.edu")
+    # Biometrics stay disabled until institutional privacy and consent approval.
+    biometrics_enabled: bool = _bool("BIOMETRICS_ENABLED", "false")
+    face_model_dir = os.getenv("FACE_MODEL_DIR", "")
+    face_template_key = os.getenv("FACE_TEMPLATE_KEY", "")
+    biometric_consent_version: str = os.getenv("BIOMETRIC_CONSENT_VERSION", "1.0").strip() or "1.0"
 
     def validate(self):
         if self.environment not in ("development", "test", "production"):
@@ -52,13 +59,25 @@ class Settings:
                 raise RuntimeError("Generate two independent random secrets of at least 32 characters")
         if self.jwt_secret == self.otp_secret:
             raise RuntimeError("JWT and OTP keys must be different")
-        if not self.dev_mode and (
-            not self.smtp_host.strip()
-            or "@" not in self.smtp_from
-            or self.smtp_from.endswith("@example.edu")
-            or bool(self.smtp_user) != bool(self.smtp_password)
+        if self.mail_provider not in ("smtp", "gmail", "brevo", "disabled"):
+            raise RuntimeError("Invalid MAIL_PROVIDER")
+        if not self.dev_mode and self.mail_provider != "disabled":
+            if "@" not in self.smtp_from or self.smtp_from.endswith("@example.edu"):
+                raise RuntimeError("Configure the verified sender in SMTP_FROM")
+            if self.mail_provider == "brevo" and not self.brevo_api_key:
+                raise RuntimeError("Configure BREVO_API_KEY")
+            if self.mail_provider == "gmail" and (not self.smtp_user or not self.smtp_password.strip()):
+                raise RuntimeError("Configure Gmail address and app password")
+            if self.mail_provider == "smtp" and (
+                not self.smtp_host.strip() or bool(self.smtp_user) != bool(self.smtp_password)
+            ):
+                raise RuntimeError("Configure SMTP and a sender address")
+        if not (
+            1 <= len(self.biometric_consent_version) <= 20 and self.biometric_consent_version.isprintable()
         ):
-            raise RuntimeError("Configure SMTP and a sender address")
+            raise RuntimeError("Invalid BIOMETRIC_CONSENT_VERSION")
+        if self.environment == "production" and self.biometrics_enabled:
+            raise RuntimeError("Production face checks are pending approval and liveness validation")
         if self.environment == "production":
             if not self.cors_origins or "hostel:hostel@" in self.database_url:
                 raise RuntimeError("Configure production database credentials and allowed origins")

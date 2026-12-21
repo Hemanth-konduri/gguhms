@@ -26,6 +26,7 @@ export type Page =
   | "Staff"
   | "Coverage"
   | "Devices"
+  | "Identity"
   | "Phone changes"
   | "Pilot survey"
   | "Location rules"

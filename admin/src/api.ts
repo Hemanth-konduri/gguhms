@@ -1,5 +1,5 @@
 // Small API client: attaches the access token and renews it once when it expires.
-const BASE = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api/v1";
+export const BASE = import.meta.env.VITE_API_URL ?? (import.meta.env.PROD ? "/api/v1" : "http://localhost:8000/api/v1");
 
 export type Session = { access_token: string; user_id: string; role: string; name: string };
 export type Hostel = { id: string; code: string; name: string; active: boolean; category: "boys" | "girls" | null; whole_hostel:boolean };

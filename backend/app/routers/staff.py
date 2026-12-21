@@ -66,6 +66,12 @@ PERMISSIONS_MATRIX = [
         warden="No access",
     ),
     PermissionRow(
+        area="Location rules",
+        super_admin="Approve, suspend and review hostel or block rules",
+        chief_warden="Read rules in assigned categories",
+        warden="Read rules for assigned areas only",
+    ),
+    PermissionRow(
         area="Pilot survey",
         super_admin="View, analyze, export & delete samples",
         chief_warden="View, analyze & export",
@@ -143,12 +149,18 @@ def set_access(db, user, hostel_ids, block_ids, categories):
         raise err(400, "INVALID_SCOPE", "Assignments do not match the selected role.")
     if user.role == "chief_warden" and not categories:
         raise err(400, "CATEGORY_REQUIRED", "Choose Boys, Girls or both for the Chief Warden.")
-    found = set(db.scalars(select(Hostel.id).where(Hostel.id.in_(hostel_ids))))
+    found = set(db.scalars(select(Hostel.id).where(Hostel.id.in_(hostel_ids), Hostel.active)))
     if found != set(hostel_ids):
-        raise err(400, "HOSTEL_UNKNOWN", "One or more hostels do not exist.")
-    parents = list(db.scalars(select(Block.hostel_id).where(Block.id.in_(block_ids))))
+        raise err(400, "HOSTEL_UNKNOWN", "Choose active hostels only.")
+    parents = list(
+        db.scalars(
+            select(Block.hostel_id)
+            .join(Hostel, Hostel.id == Block.hostel_id)
+            .where(Block.id.in_(block_ids), Block.active, Hostel.active)
+        )
+    )
     if len(parents) != len(block_ids):
-        raise err(400, "BLOCK_UNKNOWN", "One or more blocks do not exist.")
+        raise err(400, "BLOCK_UNKNOWN", "Choose active blocks in active hostels.")
     if found.intersection(parents):
         raise err(400, "OVERLAP", "Choose the whole hostel or its individual blocks.")
     db.execute(delete(WardenHostel).where(WardenHostel.warden_id == user.id))
