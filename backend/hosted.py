@@ -42,7 +42,9 @@ async def headers(request, call_next):
         "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'"
     )
     response.headers["Referrer-Policy"] = "no-referrer"
-    if request.url.path in ("/", "/index.html"):
+    response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=()"
+    if request.url.path in ("/", "/index.html", "/health") or request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
 

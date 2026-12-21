@@ -5,10 +5,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .config import settings
 from .db import engine
+from .readiness import check_cloud_grants, check_hosted_url, database_ready
 from .routers import (
     administration,
     audit_log,
@@ -34,13 +35,22 @@ async def lifespan(app):
 
         validate_setup()
     if settings.environment == "production":
+        cloud = check_hosted_url(settings.database_url)
         with engine.connect() as connection:
+            if not database_ready(connection):
+                raise RuntimeError("Unexpected database schema revision")
+            if cloud:
+                check_cloud_grants(connection)
             unsafe = connection.scalar(
                 text("""
                 SELECT has_schema_privilege('public','CREATE')
                     OR has_any_column_privilege('audit_log','UPDATE')
                     OR has_table_privilege('audit_log','UPDATE,DELETE,TRUNCATE')
                     OR has_column_privilege('device_change_requests','public_key','UPDATE')
+                    OR has_column_privilege('identity_reviews','student_id','UPDATE')
+                    OR has_column_privilege('identity_reviews','kind','UPDATE')
+                    OR has_table_privilege('identity_reviews','DELETE,TRUNCATE')
+                    OR has_any_column_privilege('face_templates','UPDATE')
                     OR NOT has_table_privilege('audit_log','INSERT')
                     OR NOT has_table_privilege('placement_events','SELECT')
                     OR has_table_privilege('placement_events','DELETE,TRUNCATE')
@@ -147,4 +157,10 @@ def sign_in_status():
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    try:
+        with engine.connect() as conn:
+            if database_ready(conn):
+                return {"status": "ok"}
+    except SQLAlchemyError:
+        pass
+    return JSONResponse({"status": "unavailable"}, status_code=503)

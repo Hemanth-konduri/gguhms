@@ -12,6 +12,10 @@ mobile/build/
 mobile/.dart_tool/
 mobile/.flutter-plugins*
 *.pem
+*.dump
+*.backup
+*.ggu
+backend/supabase.crt
 *.key
 *.p12
 *.jks

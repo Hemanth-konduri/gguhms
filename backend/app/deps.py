@@ -194,8 +194,26 @@ def audit(
             "password",
             "note",
             "file",
+            "otp",
+            "code_hash",
+            "password_hash",
+            "current_password",
+            "access_token",
+            "refresh_token",
+            "token_hash",
+            "api_key",
+            "brevo_api_key",
+            "database_url",
+            "authorization",
+            "smtp_password",
+            "ciphertext",
+            "frames",
         }
-        return {k: ("[redacted]" if k in private else v) for k, v in data.items()} if data else data
+        if isinstance(data, dict):
+            return {k: ("[redacted]" if str(k).casefold() in private else redact(v)) for k, v in data.items()}
+        if isinstance(data, (list, tuple)):
+            return [redact(item) for item in data]
+        return data
 
     db.add(
         AuditLog(

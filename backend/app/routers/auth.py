@@ -6,13 +6,14 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .. import coverage_policy
 from ..config import settings
 from ..db import get_db
-from ..deps import audit, current_user, err, require_roles
+from ..deps import audit, bearer, current_user, err, require_roles
 from ..lifecycle import cancel_pending, invalidate, lock_user, throttle
 from ..models import (
     STAFF_ROLES,
@@ -362,9 +363,12 @@ def change_password(
     request: Request,
     actor: User = Depends(require_roles(*STAFF_ROLES)),
     db: Session = Depends(get_db),
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
 ):
     throttle(db, request, "password", str(actor.id), 5)
+    db.expire_all()
     user = lock_user(db, actor.id)
+    current_user(creds, db)
     if user.status != "active" or not verify_password(body.current_password, user.password_hash):
         raise err(403, "INCORRECT_PASSWORD", "Check your current password.")
     if body.current_password == body.password:
