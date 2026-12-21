@@ -41,6 +41,7 @@ import {
   Building,
   Workspace,
   useDesk,
+  useData,
   Page,
   Title,
   PasswordForm,
@@ -51,6 +52,8 @@ import {
   date,
 } from "./ui";
 import Students, { StudentForm, ImportForm, Profile } from "./Students";
+import { Coverage, indiaTime } from "./Coverage";
+import { CalendarClock } from "lucide-react";
 import { StaffResult } from "./Manage";
 import {
   Hostels,
@@ -70,6 +73,7 @@ const icons = {
   Hostels: Building2,
   Blocks: BlockIcon,
   Staff: ContactRound,
+  Coverage: CalendarClock,
   "Rooms & beds": BedDouble,
   Devices: SmartphoneNfc,
   "Phone changes": Smartphone,
@@ -78,6 +82,113 @@ const icons = {
   "Audit log": ScrollText,
   System: Settings2,
 };
+
+type HostelDashboard = {
+  blocks_count: number;
+  rooms_count: number;
+  capacity_total: number;
+  occupied_beds: number;
+  unassigned_students: number;
+  by_category: Record<
+    string,
+    { hostels: number; students: number; capacity: number; occupied: number }
+  >;
+  active_coverage: {
+    id: string;
+    hostel_name: string;
+    block: string | null;
+    ends_at: string;
+  }[];
+};
+
+function ScopedSummary() {
+  const { navigate } = useDesk();
+  const { data } = useData<HostelDashboard>("/hostels/dashboard");
+  if (!data) return null;
+  const vacant = Math.max(0, data.capacity_total - data.occupied_beds);
+  const pct = data.capacity_total
+    ? Math.round((data.occupied_beds / data.capacity_total) * 100)
+    : 0;
+  const cats = Object.entries(data.by_category);
+  return (
+    <>
+      {data.active_coverage.length > 0 && (
+        <section className="roomNote row" aria-label="Temporary coverage">
+          <div>
+            <strong>Temporary coverage active</strong>
+            <p>
+              {data.active_coverage
+                .map(
+                  (c) =>
+                    `${c.hostel_name}${c.block ? " / " + c.block : " (whole hostel)"} until ${indiaTime(c.ends_at)}`,
+                )
+                .join(" · ")}
+            </p>
+          </div>
+        </section>
+      )}
+      <div className="overview">
+        <section className="card flush">
+          <div className="sectionTitle">
+            <h2>Rooms &amp; bed occupancy</h2>
+            <button className="link" onClick={() => navigate("Rooms & beds")}>
+              Open rooms
+              <ArrowRight />
+            </button>
+          </div>
+          <button
+            className="distribution"
+            onClick={() => navigate("Rooms & beds")}
+          >
+            <div>
+              <strong>
+                {data.occupied_beds.toLocaleString("en-IN")} /{" "}
+                {data.capacity_total.toLocaleString("en-IN")} beds occupied ({pct}
+                %)
+              </strong>
+              <div className="bar">
+                <b style={{ width: pct + "%" }} />
+              </div>
+              <small>
+                {data.blocks_count} blocks · {data.rooms_count} rooms ·{" "}
+                {vacant.toLocaleString("en-IN")} vacant beds
+                {data.unassigned_students > 0
+                  ? ` · ${data.unassigned_students} awaiting beds`
+                  : ""}
+              </small>
+            </div>
+            <strong>{pct}%</strong>
+            <ChevronRight />
+          </button>
+        </section>
+        {cats.length > 0 && (
+          <section className="card flush">
+            <div className="sectionTitle">
+              <h2>By category</h2>
+              <button className="link" onClick={() => navigate("Hostels")}>
+                Hostels
+                <ArrowRight />
+              </button>
+            </div>
+            {cats.map(([cat, info]) => (
+              <div key={cat} className="request">
+                <div>
+                  <strong>
+                    {cat === "boys" ? "Boys hostels" : "Girls hostels"}
+                  </strong>
+                  <small>
+                    {info.hostels} active · {info.occupied}/{info.capacity} beds
+                  </small>
+                </div>
+                <strong>{info.students}</strong>
+              </div>
+            ))}
+          </section>
+        )}
+      </div>
+    </>
+  );
+}
 
 function Overview() {
   const { session, write, hostels, requests, navigate, open, admin, refresh } =
@@ -175,6 +286,7 @@ function Overview() {
                 <div>
                   <strong>
                     {h.name}
+                    {!h.whole_hostel && " · Assigned blocks"}
                     {!h.active ? " (Inactive)" : ""}
                   </strong>
                   <div className="bar">
@@ -224,6 +336,7 @@ function Overview() {
           )}
         </section>
       </div>
+      <ScopedSummary />
       {admin && <Operations />}
     </>
   );
@@ -266,7 +379,8 @@ function GlobalSearch({ pages }: { pages: Page[] }) {
   const term = q.trim().toLowerCase();
   const matchedPages = pages.filter(
     (p) =>
-      (admin || !["Staff", "Devices", "Audit log", "System"].includes(p)) &&
+      (admin ||
+        !["Staff", "Coverage", "Devices", "Audit log", "System"].includes(p)) &&
       (!term || p.toLowerCase().includes(term)),
   );
   const matchedHostels = term
@@ -521,6 +635,69 @@ function Dashboard({
       current = false;
     };
   }, [revision, page]);
+  type Active = {
+    id: string;
+    hostel_id: string;
+    block: string | null;
+    ends_at: string;
+  };
+  const [temporary, setTemporary] = useState<Active[]>([]);
+  useEffect(() => {
+    if (session.role !== "warden") return;
+    let current = true,
+      timer: number;
+    let seen: string | undefined;
+    async function check() {
+      const start = performance.now();
+      let delay = 30000;
+      try {
+        const result = await api<{
+          temporary_coverage: Active[];
+          server_time: string;
+        }>("/auth/me");
+        if (!current) return;
+        const list = result.temporary_coverage;
+        const ids = list
+          .map((c) => c.id)
+          .sort()
+          .join(",");
+        if (
+          (seen !== undefined && ids !== seen) ||
+          (seen === undefined && ids)
+        ) {
+          setRecords(undefined);
+          close();
+          refresh();
+        }
+        seen = ids;
+        setTemporary(list);
+        for (const c of list)
+          delay = Math.min(
+            delay,
+            Math.max(
+              250,
+              Date.parse(c.ends_at) -
+                Date.parse(result.server_time) -
+                (performance.now() - start),
+            ),
+          );
+      } catch {
+        if (current && seen) {
+          setTemporary([]);
+          setRecords(undefined);
+          close();
+          refresh();
+          seen = undefined;
+        }
+      }
+      if (current) timer = window.setTimeout(check, delay);
+    }
+    check();
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [session.user_id, session.role]);
   const pages = Object.keys(icons) as Page[];
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
@@ -545,6 +722,7 @@ function Dashboard({
     Overview: <Overview />,
     Students: <Students key={filter} />,
     Devices: admin && <Devices />,
+    Coverage: admin && <Coverage />,
     Staff: admin && <StaffPage key={filter} />,
     Hostels: <Hostels />,
     Blocks: <Blocks key={filter} />,
@@ -594,11 +772,17 @@ function Dashboard({
               <div key={label}>
                 <small>{label}</small>
                 {pages
-                  .slice(i ? 6 : 0, i ? pages.length : 6)
+                  .slice(i ? 7 : 0, i ? pages.length : 7)
                   .filter(
                     (p) =>
                       admin ||
-                      !["Staff", "Devices", "Audit log", "System"].includes(p),
+                      ![
+                        "Staff",
+                        "Coverage",
+                        "Devices",
+                        "Audit log",
+                        "System",
+                      ].includes(p),
                   )
                   .map((p) => {
                     const Icon = icons[p];
@@ -687,6 +871,14 @@ function Dashboard({
             </div>
           </div>
           <main>
+            {temporary.map((c) => (
+              <div className="coverNotice" key={c.id}>
+                Temporary access ·{" "}
+                {records?.hostels.find((h) => h.id === c.hostel_id)?.name} /{" "}
+                {c.block ? "Block " + c.block : "Entire hostel"} · Until{" "}
+                {indiaTime(c.ends_at)} IST
+              </div>
+            ))}
             {error && (
               <div className="error">
                 {error}{" "}

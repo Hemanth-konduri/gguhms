@@ -61,6 +61,16 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> refreshProfile() async {
+    final previous = profile;
+    if (previous == null) return;
+    final fresh = Map<String, dynamic>.from(await api.get('/auth/me'));
+    if (identical(previous, profile) && fresh['id'] == previous['id']) {
+      profile = fresh;
+      notifyListeners();
+    }
+  }
+
   Future<void> logout() async {
     await api.finishRenewal();
     final refresh = api.tokens?.refresh;

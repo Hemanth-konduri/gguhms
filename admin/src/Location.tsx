@@ -159,8 +159,8 @@ function Preview({
 }
 
 export default function Location() {
-  const { hostels:assigned,admin } = useDesk();
-  const hostels=assigned.filter(h=>h.whole_hostel);
+  const { hostels: assigned, admin } = useDesk();
+  const hostels = assigned;
   const [selected, select] = useState("");
   const hostel = hostels.find((h) => h.id === selected) ?? hostels[0];
   return (
@@ -175,6 +175,7 @@ export default function Location() {
             <label>
               Hostel{" "}
               <select
+                aria-label="Hostel"
                 value={hostel.id}
                 onChange={(e) => select(e.target.value)}
               >
@@ -189,21 +190,92 @@ export default function Location() {
           <Rules key={hostel.id} hostel={hostel} />
         </>
       ) : (
-        <p>{admin?"Create a hostel before setting its location rules.":"Location rules require whole-hostel access."}</p>
+        <p>
+          {admin
+            ? "Create a hostel before setting its location rules."
+            : "Location rules are unavailable without an assignment."}
+        </p>
       )}
     </>
   );
 }
 function Rules({ hostel }: { hostel: Hostel }) {
+  const { data: blocks, error } = useData<
+    { id: string; name: string; code: string; active: boolean }[]
+  >("/hostels/" + hostel.id + "/blocks");
+  const [selected, select] = useState<string>();
+  if (!blocks) return <p>{error ?? "Loading blocks…"}</p>;
+  const block =
+    blocks.find((b) => b.id === selected) ??
+    (selected === "" ? undefined : (blocks.find((b) => b.active) ?? blocks[0]));
+  return (
+    <>
+      {!!blocks.length && (
+        <div className="card row">
+          <label>
+            Location rule area
+            <select
+              aria-label="Location rule area"
+              value={block?.id ?? ""}
+              onChange={(e) => select(e.target.value)}
+            >
+              {blocks.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.code}){b.active ? "" : " · Inactive"}
+                </option>
+              ))}
+              {hostel.whole_hostel && (
+                <option value="">Legacy hostel rules</option>
+              )}
+            </select>
+          </label>
+        </div>
+      )}
+      {!block && !hostel.whole_hostel ? (
+        <p>No block rules in your assignment.</p>
+      ) : (
+        <RuleEditor
+          key={block?.id ?? "hostel"}
+          hostel={hostel}
+          block={block}
+          legacy={blocks.length > 0 && !block}
+        />
+      )}
+    </>
+  );
+}
+
+function RuleEditor({
+  hostel,
+  block,
+  legacy,
+}: {
+  hostel: Hostel;
+  block?: { id: string; name: string; active: boolean };
+  legacy: boolean;
+}) {
   const url = "/location/rules/" + hostel.id;
-  const { data, error } = useData<{ versions: Rule[]; engine: string }>(url);
+  const query = block ? "?block_id=" + block.id : "";
+  const { data, error } = useData<{ versions: Rule[]; engine: string }>(
+    url + query,
+  );
   const report = useData<Report>(
-    "/survey/report?hostel_id=" + hostel.id + "&margin_m=5&max_accuracy_m=15",
+    !block && !legacy
+      ? "/survey/report?hostel_id=" +
+          hostel.id +
+          "&margin_m=5&max_accuracy_m=15"
+      : null,
   );
   if (!data) return <p>{error ?? "Loading rules…"}</p>;
   const current = data.versions[0];
   return (
     <>
+      {legacy && (
+        <p>
+          Students in this hostel use block rules. These earlier versions are
+          kept for review.
+        </p>
+      )}
       <div className="row">
         <h2>
           {current
@@ -219,6 +291,9 @@ function Rules({ hostel }: { hostel: Hostel }) {
         hostel={hostel}
         versions={data.versions}
         url={url}
+        query={query}
+        area={block ? hostel.name + " / " + block.name : hostel.name}
+        editable={!legacy && (block?.active ?? true)}
         report={report.data}
       />
       {report.error && <p role="alert">{report.error}</p>}
@@ -230,16 +305,22 @@ function Editor({
   hostel,
   versions,
   url,
+  query,
+  area,
+  editable,
   report,
 }: {
   hostel: Hostel;
   versions: Rule[];
   url: string;
+  query: string;
+  area: string;
+  editable: boolean;
   report?: Report;
 }) {
   const { admin, done } = useDesk();
   const latest = versions[0];
-  const edit = admin && hostel.active;
+  const edit = admin && hostel.active && editable;
   const [corners, points] = useState<Draft[]>(
     latest?.polygon.map(draft) ??
       Array.from({ length: 3 }, () => ({ lat: "", lng: "" })),
@@ -257,7 +338,7 @@ function Editor({
         (suspend
           ? "Suspend location checks for "
           : "Approve these rules immediately for ") +
-          hostel.name +
+          area +
           "?",
       )
     )
@@ -266,7 +347,12 @@ function Editor({
     setError("");
     try {
       await post(
-        suspend ? url + "/suspend?version=" + version : url,
+        suspend
+          ? url +
+              "/suspend?version=" +
+              version +
+              (query ? "&" + query.slice(1) : "")
+          : url + query,
         suspend
           ? {}
           : {

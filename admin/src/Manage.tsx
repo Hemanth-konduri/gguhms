@@ -123,10 +123,8 @@ type BlockOption = {
 };
 
 function sameIds(a: string[], b: string[]) {
-  return (
-    a.length === b.length &&
-    [...a].sort().every((v, i) => v === [...b].sort()[i])
-  );
+  const ids = new Set(b);
+  return a.length === b.length && a.every((id) => ids.has(id));
 }
 
 function staffScopeLabel(p: Staff, hostels: Building[]) {
@@ -134,11 +132,11 @@ function staffScopeLabel(p: Staff, hostels: Building[]) {
   if (p.role === "chief_warden") {
     if (!p.categories?.length) return "No categories assigned";
     const labels = p.categories.map((c) => (c === "boys" ? "Boys" : "Girls"));
-    return labels.join(" & ") + " hostels";
+    return labels.join(" & ") + " hostels · Read only";
   }
   const whole = hostels
     .filter((h) => p.hostel_ids.includes(h.id))
-    .map((h) => h.name);
+    .map((h) => h.name + " (whole hostel)");
   const blocks = p.block_names ?? [];
   return [...whole, ...blocks].join(", ") || "Unassigned";
 }
@@ -151,7 +149,9 @@ function StaffForm({
   isSelf?: boolean;
 }) {
   const { hostels, done } = useDesk();
-  const { data: blockOptions } = useData<BlockOption[]>("/staff/block-options");
+  const { data: blockOptions, error: blockError } = useData<BlockOption[]>(
+    "/staff/block-options",
+  );
   const [role, setRole] = useState(p?.role ?? "warden");
   const [selectedHostels, setSelectedHostels] = useState<string[]>(
     p?.hostel_ids ?? [],
@@ -164,14 +164,15 @@ function StaffForm({
   );
 
   function toggleHostel(id: string) {
-    setSelectedHostels((prev) => {
-      if (prev.includes(id)) return prev.filter((x) => x !== id);
+    if (!selectedHostels.includes(id)) {
       const blocksInHostel = new Set(
         (blockOptions ?? []).filter((b) => b.hostel_id === id).map((b) => b.id),
       );
       setSelectedBlocks((cur) => cur.filter((bid) => !blocksInHostel.has(bid)));
-      return [...prev, id];
-    });
+    }
+    setSelectedHostels((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
   }
 
   function toggleBlock(id: string) {
@@ -198,6 +199,8 @@ function StaffForm({
       action={p ? "Save changes" : "Add staff member"}
       submit={async (f) => {
         const data = values(f);
+        if (role === "warden" && !blockOptions)
+          throw new Error(blockError || "Wait for block assignments to load.");
         if (role === "chief_warden" && selectedCategories.length === 0) {
           throw new Error("Choose Boys, Girls or both for the Chief Warden.");
         }
@@ -207,8 +210,7 @@ function StaffForm({
           role === "chief_warden" ? selectedCategories : [];
 
         const roleChanged = !!p && role !== p.role;
-        const hostelsChanged =
-          !p || !sameIds(p.hostel_ids ?? [], nextHostels);
+        const hostelsChanged = !p || !sameIds(p.hostel_ids ?? [], nextHostels);
         const blocksChanged = !p || !sameIds(p.block_ids ?? [], nextBlocks);
         const categoriesChanged =
           !p || !sameIds(p.categories ?? [], nextCategories);
@@ -255,7 +257,7 @@ function StaffForm({
         <label>
           Role
           <select
-            name="role"
+            aria-label="Role"
             value={role}
             onChange={(e) => setRole(e.target.value)}
           >
@@ -293,18 +295,25 @@ function StaffForm({
           ))}
           <small>
             Chief wardens have read-only access to the selected hostel
-            categories.
+            categories. Select both for a single Chief Warden. Unclassified
+            hostels stay hidden.
           </small>
         </fieldset>
       )}
       {role === "warden" && (
         <fieldset>
           <legend>Assigned hostels (whole hostel)</legend>
+          {blockError && <p role="alert">{blockError}</p>}
+          <small>
+            Whole-hostel access covers current and future blocks, surveys and
+            location rules.
+          </small>
           {hostels.map((h) => (
             <label className="check" key={h.id}>
               <input
                 type="checkbox"
                 checked={selectedHostels.includes(h.id)}
+                disabled={!blockOptions}
                 onChange={() => toggleHostel(h.id)}
               />
               {h.name}
@@ -313,9 +322,7 @@ function StaffForm({
           ))}
           {blockOptions && blockOptions.length > 0 && (
             <>
-              <legend style={{ marginTop: 14 }}>
-                Or assign individual blocks
-              </legend>
+              <h3 style={{ marginTop: 14 }}>Or assign individual blocks</h3>
               {hostels.map((h) => {
                 const hBlocks = blockOptions.filter(
                   (b) => b.hostel_id === h.id,
@@ -323,7 +330,7 @@ function StaffForm({
                 if (!hBlocks.length) return null;
                 const wholeSelected = selectedHostels.includes(h.id);
                 return (
-                  <div key={h.id} style={{ marginTop: 6 }}>
+                  <div key={h.id} className="staffScope">
                     <small>
                       <strong>{h.name}</strong>
                       {wholeSelected ? " — covered by whole hostel" : ""}
@@ -333,7 +340,9 @@ function StaffForm({
                         <input
                           type="checkbox"
                           disabled={wholeSelected}
-                          checked={selectedBlocks.includes(b.id)}
+                          checked={
+                            wholeSelected || selectedBlocks.includes(b.id)
+                          }
                           onChange={() => toggleBlock(b.id)}
                         />
                         {b.name} ({b.code}){!b.active && " (Inactive)"}
@@ -344,12 +353,13 @@ function StaffForm({
               })}
             </>
           )}
-          <small>
-            {p
-              ? "Changing assignments signs this warden out immediately."
-              : "Choose either a whole hostel or its individual blocks."}
-          </small>
+          {!selectedHostels.length && !selectedBlocks.length && (
+            <small>Unassigned wardens cannot access residents.</small>
+          )}
         </fieldset>
+      )}
+      {p && !isSelf && (
+        <small>Changing assignments signs this staff member out.</small>
       )}
     </Modal>
   );
@@ -684,7 +694,10 @@ export function Hostels() {
                   </button>
                 </td>
                 <td data-label="Hostel code">{h.code}</td>
-                <td data-label="Category">{categoryName(h)}</td>
+                <td data-label="Category">
+                  {categoryName(h)}
+                  {!h.whole_hostel && " · Assigned blocks only"}
+                </td>
                 <td data-label="Students">{h.students}</td>
                 <td>
                   <span className={"tag " + (h.active ? "green" : "")}>

@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { test, expect } from "@playwright/test";
 test("GGU administration on disposable test data", async ({ page }) => {
-  test.setTimeout(150000);
+  test.setTimeout(210000);
   page.setDefaultTimeout(9000);
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
@@ -18,7 +18,7 @@ test("GGU administration on disposable test data", async ({ page }) => {
   page.on("pageerror", (e) => errors.push(e.message));
   const snap = async (name: string) => {
     const dismiss = button("Dismiss");
-    if (await dismiss.isVisible()) await dismiss.click();
+    if (await dismiss.isVisible()) await expect(dismiss).toBeHidden();
     await page.mouse.move(0, 0);
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({
@@ -243,6 +243,9 @@ test("GGU administration on disposable test data", async ({ page }) => {
     await expect(page.locator("tbody")).toContainText("A / " + no);
   }
   await button("Review students").click();
+  await page.getByLabel("Filter by block").selectOption("A");
+  await expect(button("Aarav Kumar")).toHaveCount(0);
+  await page.getByLabel("Filter by block").selectOption("");
   await button("Aarav Kumar").click();
   await click("Assign bed");
   await dialog
@@ -265,6 +268,18 @@ test("GGU administration on disposable test data", async ({ page }) => {
     .selectOption("2");
   await form("Move bed");
   await expect(page.locator("tbody")).toContainText("Bed 2");
+  await button("Aarav Kumar").click();
+  await dialog.getByRole("tab", { name: "Placements" }).click();
+  await expect(dialog.locator(".placementEntry")).toHaveCount(2);
+  await expect(dialog.locator(".placementEntry").first()).toContainText(
+    "Bed 2",
+  );
+  await expect(dialog.locator(".placementEntry").last()).toContainText("Bed 1");
+  await snap("placements");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await snap("placements-phone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await click("Close");
   await button("Rooms & beds").click();
   await inventory.selectOption({ label: "Boys Hostel 2" });
   await page
@@ -297,6 +312,13 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await click("View residents");
   await expect(button("Aarav Kumar")).toBeVisible();
   await button("Location rules").click();
+  await page
+    .getByLabel("Hostel", { exact: true })
+    .selectOption({ label: "Boys Hostel 2" });
+  await expect(page.getByLabel("Location rule area")).toContainText(
+    "Krishna Block",
+  );
+  await expect(button("Use 3 survey corners")).toHaveCount(0);
   for (const [i, lat, lng] of [
     [1, 17, 81],
     [2, 17, 81.001],
@@ -332,7 +354,7 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await expect(page.getByText("No matching phone changes")).toBeVisible();
   await button("System").click();
   await expect(page.getByText("Database record summary")).toBeVisible();
-  await expect(page.getByText(/Active \(schema revision 0007\)/)).toBeVisible();
+  await expect(page.getByText(/Active \(schema revision 0011\)/)).toBeVisible();
   await snap("system");
   const findResult = async (term: string, group: string) => {
     await button("Global search").click();
@@ -355,11 +377,58 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await findResult("Test phone", "Devices");
   await expect(dialog.getByText("Search match")).toBeVisible();
   await click("Close");
+  await button("Staff").click();
+  const manage = page
+    .getByRole("row")
+    .filter({ hasText: "Test Warden" })
+    .getByRole("button", { name: "Manage" });
+  await manage.click();
+  await click("Edit details and hostels");
+  await field("Boys Hostel 2").uncheck();
+  await field("Krishna Block (A)").check();
+  await snap("block-access");
+  await form("Save changes");
+  await expect(page.locator("tbody")).toContainText(
+    "Boys Hostel 2 / Krishna Block",
+  );
+  await button("Add staff member").click();
+  await field("Full name").fill("Test Chief");
+  await field("University email").fill("chief@test.edu");
+  await dialog.locator("[name=password]").fill("local-test-only");
+  await dialog
+    .getByRole("combobox", { name: "Role", exact: true })
+    .selectOption("chief_warden");
+  await field("Girls hostels").check();
+  await form("Add staff member");
+  await expect(page.locator("tbody")).toContainText(
+    "Girls hostels · Read only",
+  );
+  await button("Coverage").click();
+  await button("Schedule coverage").click();
+  const chooseCoverage = (name: string) =>
+    dialog.getByRole("combobox", { name, exact: true });
+  await chooseCoverage("Hostel").selectOption({ label: "Boys Hostel 1" });
+  await chooseCoverage("Area").selectOption("whole");
+  await chooseCoverage("Covering Warden").selectOption({ index: 1 });
+  await field("End (IST)").fill("2035-01-01T12:00");
+  await field("Reason").fill("Weekend rotation");
+  await form("Schedule coverage");
+  await expect(page.locator(".coverState")).toHaveText("active");
+  await snap("coverage");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await snap("coverage-phone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("Cancel coverage").click();
+  await field("Cancellation reason").fill("Early return");
+  await form("Confirm cancellation");
+  await expect(page.locator(".coverState")).toHaveText("cancelled");
+  await expect(page.locator(".coverDetail")).toContainText("Early return");
   await page.reload();
   await expect(button("Overview")).toBeVisible();
   await button("Sign out").click();
   await form("Sign out");
   await login("warden@test.edu", "local-test-only");
+  await expect(button("Coverage")).toHaveCount(0);
   await expect(button("Staff")).toHaveCount(0);
   await expect(button("Devices")).toHaveCount(0);
   await expect(button("System")).toHaveCount(0);
@@ -368,6 +437,7 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await button("Students").click();
   await expect(page.locator("tbody tr")).toHaveCount(1);
   await button("Aarav Kumar").click();
+  await expect(dialog.getByRole("tab", { name: "Placements" })).toHaveCount(0);
   await expect(button("Transfer")).toHaveCount(0);
   await click("Close");
   await button("Change password").click();
@@ -376,5 +446,16 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await dialog.locator("[name=confirm]").fill("updated-test-only");
   await form("Change password");
   await login("warden@test.edu", "updated-test-only");
+  await button("Sign out").click();
+  await form("Sign out");
+  await login("chief@test.edu", "local-test-only");
+  await expect(button("Coverage")).toHaveCount(0);
+  await expect(page.locator(".distribution")).toHaveCount(2);
+  await expect(page.locator(".distribution").first()).toContainText(
+    "Girls Hostel",
+  );
+  await button("Students").click();
+  await expect(button("Add student")).toHaveCount(0);
+  await expect(button("Aarav Kumar")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

@@ -234,7 +234,7 @@ def test_cancel_recovery(client, admin, world, op, monkeypatch):
         r = client.post(
             API + "/students/" + world["student"]["id"] + "/" + op,
             headers=admin,
-            json={"hostel_id": world["b"]["id"]},
+            json={"hostel_id": world["b"]["id"]} if op == "transfer" else {},
         )
         assert r.status_code == 200
     assert client.post(f"{DEVICES}/{rid}/decision", headers=admin, json={"approve": True}).status_code == 409

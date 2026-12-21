@@ -329,11 +329,9 @@ class Allocation(Base):
     )
 
 
-class LocationRule(Base):
+class LocationPolicy:
     """Append-only. Highest revision wins, including a suspension."""
 
-    __tablename__ = "location_rules"
-    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"), primary_key=True)
     version: Mapped[int] = mapped_column(Integer, primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean)
     polygon: Mapped[list] = mapped_column(JSONB)
@@ -344,6 +342,16 @@ class LocationRule(Base):
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class LocationRule(LocationPolicy, Base):
+    __tablename__ = "location_rules"
+    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"), primary_key=True)
+
+
+class BlockLocationRule(LocationPolicy, Base):
+    __tablename__ = "block_location_rules"
+    block_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("blocks.id"), primary_key=True)
+
+
 class LocationChallenge(Base):
     __tablename__ = "location_challenges"
     student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id"), primary_key=True)
@@ -351,4 +359,57 @@ class LocationChallenge(Base):
     device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id"))
     hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"))
     version: Mapped[int] = mapped_column(Integer)
+    block_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("blocks.id", name="fk_challenge_block"))
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Coverage(Base):
+    __tablename__ = "warden_coverage"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    warden_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    regular_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"))
+    block: Mapped[str | None] = mapped_column(String(20))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(String(240))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["hostel_id", "block"], ["blocks.hostel_id", "blocks.code"], name="fk_cover_block"
+        ),
+        CheckConstraint("ends_at > starts_at AND starts_at >= created_at", name="ck_cover_period"),
+        CheckConstraint("regular_id IS NULL OR regular_id <> warden_id", name="ck_cover_regular"),
+        CheckConstraint("btrim(reason) <> ''", name="ck_cover_reason"),
+        Index("ix_cover_warden_end", "warden_id", "ends_at"),
+        Index("ix_cover_hostel_end", "hostel_id", "ends_at"),
+    )
+
+
+class CoverageCancellation(Base):
+    __tablename__ = "coverage_cancellations"
+    coverage_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("warden_coverage.id"), primary_key=True)
+    cancelled_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    cancelled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(String(240))
+    __table_args__ = (CheckConstraint("btrim(reason) <> ''", name="ck_cover_cancel_reason"),)
+
+
+class PlacementEvent(Base):
+    """Point-in-time snapshots written only by the database trigger."""
+
+    __tablename__ = "placement_events"
+    __table_args__ = (Index("ix_placement_student", "student_id", "id"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    assignment_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    kind: Mapped[str] = mapped_column(String(12))
+    hostel_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    hostel: Mapped[str] = mapped_column(String(160))
+    room_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    block: Mapped[str] = mapped_column(String(20))
+    floor: Mapped[int] = mapped_column(Integer)
+    room: Mapped[str] = mapped_column(String(20))
+    bed: Mapped[int] = mapped_column(Integer)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("clock_timestamp()"))

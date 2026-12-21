@@ -60,8 +60,9 @@ Future<String> checkLocation(Api api) async {
             'Check your phone clock and try again for a fresh GPS reading.',
         'LOW_ACCURACY': 'Weak GPS signal. Move closer to a window and retry.',
         'BOUNDARY_UNCERTAIN': 'Too close to the boundary. Try farther inside.',
-        'OUTSIDE': 'Location is outside your assigned hostel.',
-        'WIFI_MISMATCH': 'Connect to the registered Wi-Fi in your hostel.',
+        'OUTSIDE': 'Location is outside your assigned area.',
+        'WIFI_MISMATCH':
+            'Connect to the registered Wi-Fi for your assigned area.',
         'WIFI_UNAVAILABLE':
             'Wi-Fi details unavailable. Check Wi-Fi and precise location permissions.',
       }[result] ??

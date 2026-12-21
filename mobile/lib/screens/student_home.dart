@@ -21,6 +21,19 @@ class StudentHome extends ConsumerWidget {
         title: Text(t('appTitle')),
         actions: [
           IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Refresh allocation',
+              onPressed: () async {
+                try {
+                  await session.refreshProfile();
+                } on ApiException catch (e) {
+                  if (context.mounted)
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(
+                            'Could not refresh. Showing previous details. ${e.message}')));
+                }
+              }),
+          IconButton(
               icon: const Icon(Icons.logout),
               tooltip: t('signOut'),
               onPressed: session.logout),
@@ -40,9 +53,10 @@ class StudentHome extends ConsumerWidget {
             child: Column(
               children: [
                 ListTile(
-                  title: Text(t('blockRoom')),
-                  trailing: Text(
-                      '${student['block'] ?? '-'} / ${student['room'] ?? '-'}'),
+                  title: Text('${student['hostel'] ?? 'Hostel'}'),
+                  subtitle: Text(student['bed'] == null
+                      ? 'No confirmed bed assignment'
+                      : 'Block ${student['block']} · Floor ${student['floor']}\nRoom ${student['room']} · Bed ${student['bed']}'),
                 ),
                 ListTile(
                     title: Text(t('markingMode')),

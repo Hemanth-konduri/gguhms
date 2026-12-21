@@ -9,6 +9,36 @@
 5. Run the API as a non-root user with a read-only image and bounded temporary storage. Use `python -m app.cli create-admin --name "Admin" --email you@example.edu` with the interactive password prompt. Schedule `python -m app.cli purge-expired` hourly. Keep production databases on private networks. The local Compose template intentionally runs in development mode with a shared local database owner. Redis has no current consumers and is absent. Introduce it with private networking and authentication when required.
 6. Before accepting real data, verify the container build, actual public HTTPS endpoint, trusted proxy headers, browser cookie behavior, real email arrival, native devices and backup restoration. The workflow in `.github/workflows/security.yml` runs on GitHub pushes and pull requests once the project is hosted and Actions enabled.
 
+### Revision 0011 and block location rules
+
+Back up and restore-test the database, stop old workers, migrate with the owner and apply runtime grants. Old workers use hostel-wide verification. The restricted runtime login can only read and insert block policy versions. Downgrade refuses to remove block policy history.
+
+Student checks resolve the target from the current roster and registered block directory. A challenge binds the hostel, block, policy version and linked device. Changes to the student's placement invalidate outstanding challenges. Block rules and hostel-wide pilot rules cannot overlap or share an approved BSSID across distinct locations. Within the same hostel, block policies supersede the legacy hostel policy when registered blocks exist. Suspend retired policies to release reserved boundaries and BSSIDs for other locations.
+
+Protect block boundaries and radio identifiers as internal infrastructure data. Block policy history is scoped to authorized staff. Only Super Admin can publish or suspend. Location audits store the result and policy context. Physical phone tests are required to evaluate GPS accuracy and Wi-Fi behavior at the campus.
+
+### Revision 0010 and student placements
+
+Stop old writers, back up and test restoration before upgrading to 0010 as the migration owner. The migration rejects occupied beds that conflict with student labels or exit dates. Reconcile these using verified campus records before retrying. Run backend/runtime-grants.sql and deploy API, admin and mobile clients together. Keep the owner separate from the API role. Production startup rejects a login that can write placement history directly.
+
+The database records assignments, moves and releases in the allocation transaction. The recording function executes with the owner's privileges, fixed search path and schema-qualified tables. PUBLIC has no execute grant. The application role has SELECT only on placement_events. A capacity-only change creates no housing event. The migration timestamps existing allocations as baseline snapshots and refuses to downgrade after new events. Protect this history under the same retention rules as student records and include it in backups.
+
+Only Super Admin can retrieve the full timeline, because an earlier assignment may be outside current staff scope. Transfer and exit requests for a currently allocated resident must send the assignment UUID from the latest student record in `expected_assignment`. A conflict requires a fresh read. Revision 0011 adds location policies for registered blocks.
+
+### Revision 0009 and temporary assignments
+
+Before upgrading, stop old workers, take a backup and test restoring it. Upgrade to 0009 with the migration owner, apply backend/runtime-grants.sql and deploy compatible clients and API together. Verify that the API login has only SELECT and INSERT on warden_coverage and coverage_cancellations, with no owner membership. Downgrade refuses to erase coverage history. Protect backups and restrict history, which includes operational reasons, to authorized administrators.
+
+Synchronize API server clocks. Access begins at the later of the requested start or creation time and ends at the exact end instant. No scheduler or token renewal is required. A change to either Warden's permanent scope or role, account disabling, hostel deactivation or reclassification cancels related scheduled and active grants. Deactivating a block cancels grants specific to it. Review upcoming shifts after these operations. Expiry and cancellation prevent subsequent authorized retrieval but cannot retrieve downloaded copies. Follow campus data handling rules on shared devices.
+
+### Revision 0008 and staff access
+
+Back up the database and verify a restore before migration. Stop older API workers. They ignore the new category restrictions. When deploying this revision alone, upgrade to 0008, run the runtime grants and deploy the API and dashboard together. Keep the migration owner separate from the application login. The runtime role needs SELECT, INSERT and DELETE on chief_categories and warden_blocks. The migration preserves whole-hostel assignments and converts existing campus-wide Chief Wardens to explicit Boys and Girls grants. Review these grants before admitting users. The old API would give chiefs unrestricted visibility. Downgrade is blocked when chiefs or block grants exist.
+
+Only Super Admin manages assignments. Staff changes to role or access must include the current access_revision from the staff directory. On conflict, reload and review the current assignments before retrying. A role change discards previous role grants. An empty warden assignment grants no access. Assignment and role changes invalidate current sessions and pending sign-in codes and record the previous and new assignments in the audit log.
+
+Block permissions use the hostel ID together with the registered block code. Only active block grants contribute to block access. Reactivating a block restores its existing grants. Category changes affect Chief Warden visibility immediately on subsequent requests. Unclassified hostels are excluded from Chief Warden access. Review the staff list when reclassifying a hostel or reactivating blocks. Staff members without whole-hostel grants cannot use hostel-wide surveys or view location policies for that hostel.
+
 ### Revision 0007 and floors
 
 Back up, test restoration, stop older API writers and migrate with the owner. Reapply runtime grants before starting the updated API and dashboard. The restricted role can read and insert floors and update only their names, active flags and revisions. Downgrading removes floor names, empty floors and activation history from the inventory. Room levels and bed allocations remain. Use a tested backup to recover the complete directory.
@@ -42,8 +72,8 @@ The API serializes inventory changes and allocations by locking hostel rows in a
 | Actor | Permitted operations |
 |---|---|
 | Super admin | Manage staff, assignments, hostels, room inventory, bed assignments and students, transfer students, initiate email changes, review audit logs and phone requests. |
-| Chief warden | Read student, hostel, room occupancy, phone request and survey data across hostels. No management writes, staff list or audit log. |
-| Warden | Manage students, bed assignments, surveys and phone decisions only in assigned hostels. Export scoped occupancy reports. No room inventory edits, email edits or inter-hostel transfers. |
+| Chief warden | Read student, hostel, room occupancy, phone request and survey data in assigned categories only. No management writes, staff list or audit log. |
+| Warden | Manage students, bed assignments and phone decisions in assigned hostels or blocks. Export scoped occupancy reports. Surveys require whole-hostel access. No room inventory edits, email edits or inter-hostel transfers. |
 | Student | Access own profile and confirm own email change using both inboxes from an authenticated device. |
 
 - In Students, a super admin initiates **Change email**. The old inbox receives the proposed address and a code. The new inbox receives a different code. The student checks the address and enters both codes under **Confirm email change**. Completion revokes existing sessions. Development OTP mode disables recovery. If the original inbox is inaccessible, stop automated recovery and use an institution-approved identity process. No single-operator override exists.

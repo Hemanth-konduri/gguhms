@@ -24,6 +24,7 @@ export type Page =
   | "Blocks"
   | "Rooms & beds"
   | "Staff"
+  | "Coverage"
   | "Devices"
   | "Phone changes"
   | "Pilot survey"
@@ -74,12 +75,13 @@ export const initials = (s: string) =>
     .join("")
     .toUpperCase();
 
-export function useData<T>(url: string) {
+export function useData<T>(url: string | null) {
   const { revision } = useDesk();
   const [state, set] = useState<{ data?: T; error?: string }>({});
   useEffect(() => {
     let current = true;
     set({});
+    if (!url) return;
     api<T>(url)
       .then((data) => {
         if (current) set({ data });

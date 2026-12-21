@@ -59,7 +59,7 @@ def test_room_access_and_report(client, admin, world):
     assert len(client.get(ROOMS, headers=world["wa"]).json()) == 1
     chief = {
         "role": "chief_warden",
-        "categories":["boys","girls"],
+        "categories": ["boys", "girls"],
         "email": "chief@test.edu",
         "name": "Chief",
         "password": "chief-password-1",
@@ -97,7 +97,14 @@ def test_reconcile_resize_stale_and_exit(client, admin, world):
     token = client.get(STUDENTS + "/" + sid, headers=admin).json()["assignment_id"]
     assert client.post(url, json={**MOVE, "expected": token, "bed": 3}, headers=admin).status_code == 200
     assert client.patch(path, json={**ROOM, "revision": 2}, headers=admin).status_code == 409
-    assert client.post(STUDENTS + "/" + sid + "/exit", json={}, headers=admin).status_code == 200
+    exit_url = STUDENTS + "/" + sid + "/exit"
+    assert client.post(exit_url, json={"hostel_id": hid}, headers=admin).status_code == 422
+    assert client.post(exit_url, json={}, headers=admin).status_code == 409
+    assert client.post(exit_url, json={"expected_assignment": token}, headers=admin).status_code == 409
+    current = client.get(STUDENTS + "/" + sid, headers=admin).json()["assignment_id"]
+    assert client.post(exit_url, json={"expected_assignment": current}, headers=admin).status_code == 200
+    entries = client.get(STUDENTS + "/" + sid + "/placements", headers=admin).json()["items"]
+    assert [(e["kind"], e["bed"]) for e in entries] == [("released", 3), ("moved", 3), ("assigned", 1)]
     assert client.post(url, json=MOVE, headers=admin).status_code == 404
     assert client.patch(path, json={**ROOM, "capacity": 0, "revision": 2}, headers=admin).status_code == 200
     assert admit(client, admin, hid, 5).status_code == 409
@@ -126,14 +133,20 @@ def test_atomic_transfer(client, admin, world):
     assert client.post(f"{ROOMS}/{a}/assign/{sid}", headers=admin, json=MOVE).status_code == 200
     assert admit(client, admin, b, 6).status_code == 201
     url = STUDENTS + "/" + sid + "/transfer"
-    data = {"hostel_id": b, "block": "A", "room": "101", "bed": 1}
+    current = client.get(STUDENTS + "/" + sid, headers=admin).json()["assignment_id"]
+    data = {"hostel_id": b, "block": "A", "room": "101", "bed": 1, "expected_assignment": current}
     assert client.post(url, headers=admin, json=data).status_code == 409
     assert client.get(STUDENTS + "/" + sid, headers=world["wa"]).json()["bed"] == 1
     assert (
         client.post(url, headers=admin, json={**data, "bed": 2, "expected_assignment": None}).status_code
         == 409
     )
+    history = STUDENTS + "/" + sid + "/placements"
+    assert client.get(history, headers=admin).json()["total"] == 1
     assert client.post(url, headers=admin, json={**data, "bed": 2}).json()["bed"] == 2
+    events = client.get(history, headers=admin).json()["items"]
+    assert [(e["kind"], e["bed"]) for e in events] == [("assigned", 2), ("released", 1), ("assigned", 1)]
+    assert events[0]["hostel"] != events[1]["hostel"]
     assert client.get(ROOMS, headers=world["wa"]).json()[0]["occupied"] == 0
     assert client.get(STUDENTS + "/" + sid, headers=world["wa"]).status_code == 403
 
@@ -291,3 +304,94 @@ def test_floor_constraints_and_grants(client, admin, world):
             assert not db.scalar(text("SELECT has_column_privilege('floors',:col,'UPDATE')"), {"col": col})
     with pytest.raises(IntegrityError), SessionLocal.begin() as db:
         db.execute(text("UPDATE rooms SET floor=18 WHERE id=:id"), {"id": room["id"]})
+
+
+def test_placement_history_access_and_rollback(client, admin, world):
+    from .test_staff_scope import login
+
+    hid = world["a"]["id"]
+    sid = world["student"]["id"]
+    path = STUDENTS + "/" + sid
+    url = path + "/placements"
+    move = f"{ROOMS}/{hid}/assign/{sid}"
+    assert add(client, admin, hid).status_code == 201
+    assert client.get(url, headers=admin).json()["total"] == 0
+    assert client.post(move, headers=world["wa"], json=MOVE).status_code == 200
+    token = student_login(client, "21CS001", Phone("allocation-test")).json()["access_token"]
+    student = {"Authorization": "Bearer " + token}
+    chief = login(client, admin, "chief", "chief_warden", categories=["boys"])
+    for headers in [student, chief, world["wa"], world["wb"]]:
+        assert client.get(url, headers=headers).status_code == 403
+    assert client.get(url).status_code == 401
+    assert client.get(API + "/auth/me", headers=student).json()["student"]["bed"] == 1
+    previous = client.get(path, headers=admin).json()
+    assert previous["floor"] == 0
+    assert (
+        client.post(
+            move, headers=admin, json=MOVE | {"expected": previous["assignment_id"], "bed": 2}
+        ).status_code
+        == 200
+    )
+    profile = client.get(API + "/auth/me", headers=student).json()["student"]
+    assert profile["bed"] == 2 and profile["floor"] == 0 and profile["hostel"]
+    assert (
+        client.post(path + "/transfer", headers=admin, json={"hostel_id": world["b"]["id"]}).status_code
+        == 409
+    )
+    assert client.get(url + "?limit=1", headers=admin).json()["items"][0]["kind"] == "moved"
+    events = client.get(url, headers=admin).json()
+    assert [(e["kind"], e["bed"]) for e in events["items"]] == [("moved", 2), ("assigned", 1)]
+    assert client.get(url + "?limit=1&offset=1", headers=admin).json()["items"] == events["items"][1:]
+
+
+def test_excel_named_beds(client, admin, world):
+    from openpyxl import Workbook
+
+    from app.routers.students import IMPORT_COLUMNS
+
+    hid = world["b"]["id"]
+    assert add(client, admin, hid).status_code == 201
+    wb = Workbook()
+    ws = wb.active
+    ws.append([*IMPORT_COLUMNS, "bed"])
+    for i, bed in enumerate([2, 2, 1.5, True, 0, 501, None]):
+        ws.append([f"EX{i}", "Student", f"ex{i}@test.edu", None, None, "GH1", "A", "101", None, None, bed])
+
+    def submit():
+        stream = io.BytesIO()
+        wb.save(stream)
+        return client.post(
+            STUDENTS + "/import", headers=world["wb"], files={"file": ("beds.xlsx", stream.getvalue())}
+        )
+
+    result = submit().json()
+    assert result["created"] == 2 and [e["row"] for e in result["errors"]] == [3, 4, 5, 6, 7]
+    students = client.get(STUDENTS, headers=world["wb"]).json()["items"]
+    assert [(s["roll_number"], s["bed"], s["floor"]) for s in students] == [("EX0", 2, 0), ("EX6", 1, 0)]
+    ws.cell(row=1, column=12, value="BED")
+    assert submit().status_code == 400
+
+
+def test_database_protects_placements(client, admin, world):
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    from app.db import SessionLocal
+
+    hid = world["b"]["id"]
+    assert add(client, admin, hid).status_code == 201
+    assert admit(client, admin, hid, 9).status_code == 201
+    for sql in [
+        "UPDATE students SET block=NULL",
+        "UPDATE students SET room='999'",
+        "UPDATE students SET left_on=current_date",
+        "UPDATE rooms SET number='999'",
+        "UPDATE bed_allocations SET bed=2",
+    ]:
+        with pytest.raises(IntegrityError), SessionLocal.begin() as db:
+            db.execute(text(sql))
+    with SessionLocal() as db:
+        assert db.scalar(text("select count(*) from placement_events")) == 1
+        assert not db.scalar(
+            text("select has_table_privilege('placement_events','INSERT,UPDATE,DELETE,TRUNCATE')")
+        )

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import allowed_hostel_ids, audit, err, require_roles, scope
 from ..housing import active, installed, label, place, position, require_block
-from ..lifecycle import lock_user
+from ..lifecycle import invalidate_location, lock_user
 from ..models import STAFF_ROLES, Allocation, Block, Floor, Hostel, Room, Student, User
 from ..schemas import BuildingPatch, NamedBuilding
 
@@ -439,6 +439,7 @@ def assign(
     before = position(db, s)
     s.block, s.room = body.block, body.number
     place(db, s, body.bed, moving=True)
+    invalidate_location(db, student_id)
     after = position(db, s)
     audit(
         db,

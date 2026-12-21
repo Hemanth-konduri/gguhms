@@ -20,6 +20,9 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
   int _tab = 0;
   String _query = '';
   Timer? _debounce;
+  Timer? _expiry;
+  bool _whole = false;
+  String? _notice;
   List<dynamic> _students = [];
   List<dynamic> _requests = [];
   int _total = 0;
@@ -38,6 +41,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _expiry?.cancel();
     super.dispose();
   }
 
@@ -47,6 +51,11 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
     final api = ref.read(sessionProvider).api;
     setState(() => _loading = true);
     try {
+      final elapsed = Stopwatch()..start();
+      final profile = ref.read(sessionProvider).role == 'warden'
+          ? await api.get('/auth/me')
+          : null;
+      final grants = (profile?['temporary_coverage'] as List?) ?? [];
       final page = await api.get(
           '/students?limit=$_size&offset=$start&q=${Uri.encodeQueryComponent(_query)}');
       final requests = await api.get('/device-change-requests?status=pending');
@@ -56,6 +65,32 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
         return;
       }
       setState(() {
+        _expiry?.cancel();
+        _whole = (profile?['hostel_ids'] as List?)?.isNotEmpty == true ||
+            grants.any((g) => g['block'] == null);
+        _notice = null;
+        if (grants.isNotEmpty) {
+          final ends = grants.map((g) => DateTime.parse(g['ends_at'])).toList()
+            ..sort();
+          final left =
+              ends.first.difference(DateTime.parse(profile['server_time'])) -
+                  elapsed.elapsed;
+          final ist =
+              ends.first.toUtc().add(const Duration(hours: 5, minutes: 30));
+          _notice =
+              'Temporary assignments: ${grants.length}. Next expiry ${ist.toString().substring(0, 16)} IST';
+          _expiry = Timer(left, () {
+            if (!mounted) return;
+            setState(() {
+              _students = [];
+              _requests = [];
+              _total = 0;
+              _whole = false;
+              _notice = null;
+            });
+            _load(offset: 0);
+          });
+        }
         _offset = start;
         _students = page['items'] as List<dynamic>;
         _total = page['total'] as int;
@@ -66,6 +101,8 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
       if (mounted && generation == _generation)
         setState(() {
           _error = e.message;
+          _whole = false;
+          _notice = null;
           _students = [];
           _requests = [];
           _total = 0;
@@ -120,8 +157,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
         title: Text(_tab == 0 ? '${t('students')} ($_total)' : t('requests')),
         actions: [
           if (session.role == 'super_admin' ||
-              (session.role == 'warden' &&
-                  (session.profile?['hostel_ids'] as List?)?.isNotEmpty == true))
+              (session.role == 'warden' && _whole))
             IconButton(
               icon: const Icon(Icons.explore),
               tooltip: t('survey'),
@@ -138,6 +174,8 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
       body: Column(
         children: [
           if (_loading) const LinearProgressIndicator(),
+          if (_notice != null)
+            Padding(padding: const EdgeInsets.all(12), child: Text(_notice!)),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.all(12),

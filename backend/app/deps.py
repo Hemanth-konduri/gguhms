@@ -7,9 +7,10 @@ from typing import Any
 import jwt
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import or_, select, true, tuple_
+from sqlalchemy import event, or_, select, true, tuple_
 from sqlalchemy.orm import Session
 
+from . import coverage_policy
 from .db import get_db
 from .models import (
     AuditLog,
@@ -127,13 +128,29 @@ def scope(user: User, db: Session) -> Scope:
         categories = select(ChiefCategory.category).where(ChiefCategory.chief_id == user.id)
         result = Scope(whole=frozenset(db.scalars(select(Hostel.id).where(Hostel.category.in_(categories)))))
     if user.role == "warden":
+        temporary = coverage_policy.active_for(db, user.id)
+        if temporary:
+            # A long import or a write waiting for another lock may cross an expiry.
+            @event.listens_for(db, "before_commit")
+            def recheck(session):
+                if session.in_nested_transaction():
+                    return
+                current = {c.id for c in coverage_policy.active_for(session, user.id)}
+                if any(c.id not in current for c in temporary):
+                    raise err(409, "COVERAGE_CHANGED", "Temporary access changed. Refresh and try again.")
+
         whole = frozenset(db.scalars(select(WardenHostel.hostel_id).where(WardenHostel.warden_id == user.id)))
         rows = db.execute(
             select(Block.hostel_id, Block.code)
             .join(WardenBlock, WardenBlock.block_id == Block.id)
             .where(WardenBlock.warden_id == user.id, Block.active)
         )
-        result = Scope(whole=whole, blocks=frozenset((h, b) for h, b in rows))
+        result = Scope(
+            whole=whole.union(c.hostel_id for c in temporary if c.block is None),
+            blocks=frozenset((h, b) for h, b in rows).union(
+                (c.hostel_id, c.block) for c in temporary if c.block is not None
+            ),
+        )
     db.info[key] = result
     return result
 

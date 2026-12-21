@@ -199,8 +199,12 @@ class StudentPatch(BaseModel):
     parent_phone: str | None = Field(default=None, max_length=20)
 
 
-class TransferIn(BaseModel):
+class ExitIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     expected_assignment: uuid.UUID | None = None
+
+
+class TransferIn(ExitIn):
     bed: int | None = Field(None, ge=1, le=500)
     hostel_id: uuid.UUID
     block: str | None = Field(None, max_length=20)
@@ -208,6 +212,7 @@ class TransferIn(BaseModel):
 
 
 class StudentOut(BaseModel):
+    floor: int | None = None
     bed: int | None = None
     assignment_id: uuid.UUID | None = None
     id: uuid.UUID

@@ -18,7 +18,7 @@ export type PermissionRow = {
   area: string; super_admin: string; chief_warden: string; warden: string;
 };
 export type Student = {
-  bed:number|null; assignment_id:string|null;
+  floor:number|null; bed:number|null; assignment_id:string|null;
   id: string; name: string; roll_number: string; email: string | null; phone: string | null;
   hostel_id: string; block: string | null; room: string | null; date_of_birth: string | null;
   parent_name: string | null; parent_phone: string | null; marking_mode: string;

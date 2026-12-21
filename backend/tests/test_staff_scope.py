@@ -42,11 +42,18 @@ def blocks(client, admin, world):
 
 
 def test_chief_categories(client, admin, world):
+    with SessionLocal.begin() as db:
+        db.execute(
+            text(
+                "INSERT INTO hostels(id,code,name,active,created_at) VALUES(gen_random_uuid(),'OLD','Unclassified',true,now())"
+            )
+        )
     boys = login(client, admin, "boys", "chief_warden", categories=["boys"])
     girls = login(client, admin, "girls", "chief_warden", categories=["girls"])
     both = login(client, admin, "both", "chief_warden", categories=["girls", "boys"])
     a, b = world["a"]["id"], world["b"]["id"]
     for headers, expected in [(boys, [a]), (girls, [b]), (both, [a, b])]:
+        assert client.get(STAFF + "/block-options", headers=headers).status_code == 403
         assert [h["id"] for h in client.get(HOSTELS, headers=headers).json()] == expected
         assert [h["id"] for h in client.get(ROOMS, headers=headers).json()] == expected
         assert client.get(STUDENTS, headers=headers).json()["total"] == int(a in expected)
@@ -116,6 +123,12 @@ def test_grant_validation_and_conflicts(client, admin, world, blocks):
 def test_block_scoped_operations(client, admin, world, blocks):
     a = world["a"]["id"]
     tag = login(client, admin, "tag", block_ids=[blocks["B"]])
+    assert client.get(STAFF + "/block-options", headers=tag).status_code == 403
+    assert {b["id"] for b in client.get(STAFF + "/block-options", headers=admin).json()} == set(
+        blocks.values()
+    )
+    profile = client.get(API + "/auth/me", headers=tag).json()
+    assert profile["hostel_ids"] == [] and profile["block_ids"] == [blocks["B"]]
     sid = world["student"]["id"]
     rid = pending(client, world)
     assert client.get(PHONES, headers=tag).json() == []

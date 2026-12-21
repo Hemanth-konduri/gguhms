@@ -113,3 +113,81 @@ def test_checks(client, admin, world):
     assert challenge().status_code == 409
     log = client.get("/api/v1/audit-log?action=location.checked", headers=admin).json()
     assert len(log) == 9 and all(set(r["after"]) == {"result", "reason", "version"} for r in log)
+
+
+def test_block_rules_and_student_checks(client, admin, world):
+    from .test_staff_scope import login
+
+    hid = world["a"]["id"]
+    root = ROOT + "/rules/" + hid
+    student_path = "/api/v1/students/" + world["student"]["id"]
+    assert client.post(root, headers=admin, json=policy()).status_code == 201
+    ids = {}
+    for code in ("A", "B"):
+        r = client.post(f"/api/v1/hostels/{hid}/blocks", headers=admin, json={"code": code, "name": code})
+        assert r.status_code == 201
+        ids[code] = r.json()["id"]
+    a, b = (root + "?block_id=" + ids[code] for code in ("A", "B"))
+    phone = Phone("block-check")
+    token = student_login(client, "21CS001", phone).json()["access_token"]
+    headers = {"Authorization": "Bearer " + token}
+
+    def start():
+        return client.post(ROOT + "/challenge", headers=headers, json={})
+
+    assert start().status_code == 409
+    assert client.post(root, headers=admin, json=policy()).status_code == 409
+    assert client.post(a, headers=admin, json=policy()).status_code == 201
+    assert client.post(b, headers=admin, json=policy(0.003)).json()["detail"]["code"] == "SHARED_AP"
+    b_ap = "10:22:33:44:55:77"
+    assert (
+        client.post(b, headers=admin, json=policy(0.0005) | {"bssids": [b_ap]}).json()["detail"]["code"]
+        == "OVERLAP"
+    )
+    assert client.post(b, headers=admin, json=policy(0.003) | {"bssids": [b_ap]}).status_code == 201
+
+    own = login(client, admin, "block-only", block_ids=[ids["A"]])
+    assert client.get(a, headers=own).status_code == 200
+    assert client.get(b, headers=own).status_code == 403
+    assert client.get(root, headers=own).status_code == 403
+    assert client.get(a, headers=world["wb"]).status_code == 403
+    assert client.get(a, headers=headers).status_code == 403
+    assert client.post(a, headers=own, json=policy()).status_code == 403
+
+    def check(nonce, lng, ap):
+        data = dict(
+            nonce=nonce,
+            lat_e7=170005000,
+            lng_e7=lng,
+            accuracy_mm=4000,
+            timestamp_ms=int(time.time() * 1000),
+            mock=False,
+            bssid=ap,
+        )
+        message = "location-v1|" + "|".join(
+            str(int(v)) if isinstance(v, bool) else str(v) for v in data.values()
+        )
+        data["signature"] = base64.b64encode(phone.key.sign(message.encode())).decode()
+        return client.post(ROOT + "/verify", headers=headers, json=data)
+
+    assert check(start().json()["nonce"], 810005000, AP).json()["result"] == "pass"
+    assert check(start().json()["nonce"], 810005000, b_ap).json()["reason"] == "WIFI_MISMATCH"
+    assert check(start().json()["nonce"], 810035000, b_ap).json()["reason"] == "OUTSIDE"
+    nonce = start().json()["nonce"]
+    for code in ("B", "A", "B"):
+        assert client.patch(student_path, headers=admin, json={"block": code}).status_code == 200
+    assert check(nonce, 810035000, b_ap).status_code == 409
+    assert check(start().json()["nonce"], 810035000, b_ap).json()["result"] == "pass"
+    assert (
+        client.post(root + "/suspend?block_id=" + ids["B"] + "&version=1", headers=admin).status_code == 200
+    )
+    assert start().status_code == 409
+    assert client.get(a, headers=admin).json()["versions"][0]["enabled"]
+    from sqlalchemy import text
+
+    from app.db import SessionLocal
+
+    with SessionLocal() as db:
+        assert not db.scalar(
+            text("select has_table_privilege('block_location_rules','UPDATE,DELETE,TRUNCATE')")
+        )

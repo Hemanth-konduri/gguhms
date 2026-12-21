@@ -169,7 +169,7 @@ export function ImportForm() {
   return (
     <Modal
       title="Import students"
-      sub="Use the Excel template. Upload a single sheet with up to 2,000 students, no formulas and a maximum size of 10 MB. Valid rows are saved immediately."
+      sub="Use the Excel template. Upload a single sheet with up to 2,000 students, no formulas and a maximum size of 10 MB. For managed rooms, enter a bed number or leave it blank for the first free bed. Valid rows are saved immediately."
       action="Import students"
       submit={async (f) => {
         const result = await api<{
@@ -291,11 +291,71 @@ function EventChanges({
   );
 }
 
+type Placement = {
+  id: number;
+  kind: "assigned" | "moved" | "released" | "baseline";
+  hostel: string;
+  block: string;
+  room: string;
+  floor: number;
+  bed: number;
+  at: string;
+};
+const placementLabels = {
+  assigned: "Bed assigned",
+  moved: "Moved to bed",
+  released: "Bed released",
+  baseline: "Existing assignment",
+};
+function Placements({ path }: { path: string }) {
+  const [page, set] = useState(0);
+  const { data, error } = useData<{ total: number; items: Placement[] }>(
+    path + "/placements?limit=6&offset=" + page * 6,
+  );
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <Empty text="Loading placements…" />;
+  if (!data.total)
+    return <Empty text="No confirmed bed assignments recorded." />;
+  return (
+    <section aria-label="Bed history">
+      <p>Newest first · India Standard Time</p>
+      {data.items.map((e) => (
+        <article key={e.id} className="placementEntry">
+          <div>
+            <strong>{placementLabels[e.kind]}</strong>
+            <small>
+              {new Date(e.at).toLocaleString("en-IN", {
+                timeZone: "Asia/Kolkata",
+                dateStyle: "medium",
+                timeStyle: "short",
+              })}
+            </small>
+          </div>
+          <div>
+            {e.hostel}
+            <small>
+              Block {e.block} · Floor {e.floor} · Room {e.room} · Bed {e.bed}
+            </small>
+          </div>
+          {e.kind === "baseline" && (
+            <small>
+              Recorded during migration. Original move-in date unknown.
+            </small>
+          )}
+        </article>
+      ))}
+      {data.total > 6 && (
+        <Pager page={page} size={6} total={data.total} set={set} />
+      )}
+    </section>
+  );
+}
+
 export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
   const { admin, write, hostels, open, done } = useDesk();
-  const [tab, setTab] = useState<"profile" | "devices" | "history">(
-    deviceId ? "devices" : "profile",
-  );
+  const [tab, setTab] = useState<
+    "profile" | "devices" | "history" | "placements"
+  >(deviceId ? "devices" : "profile");
   const [eventPage, setEventPage] = useState(0);
   const path = "/students/" + id;
   const { data: s, error } = useData<Student>(path);
@@ -320,7 +380,12 @@ export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
         action={title}
         danger
         submit={async () => {
-          await post(path + endpoint, {});
+          await post(
+            path + endpoint,
+            endpoint === "/exit"
+              ? { expected_assignment: s.assignment_id }
+              : {},
+          );
           done("Student record updated.");
         }}
       />,
@@ -363,6 +428,7 @@ export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
         {(
           [
             ["profile", "Profile"],
+            ["placements", "Placements"],
             [
               "devices",
               history ? `Devices (${history.devices.length})` : "Devices",
@@ -372,19 +438,22 @@ export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
               history ? `History (${history.total_events})` : "History",
             ],
           ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
-          >
-            {label}
-          </button>
-        ))}
+        )
+          .filter(([key]) => admin || key !== "placements")
+          .map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
+          ))}
       </div>
 
+      {admin && tab === "placements" && <Placements path={path} />}
       {tab === "profile" && (
         <>
           <div className="profileSections">
@@ -395,15 +464,16 @@ export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
                   "Roll number": s.roll_number,
                   Hostel: building,
                   Block: s.block,
+                  Floor: s.floor,
                   Room: s.room,
-                  Bed: s.bed,
+                  Bed: s.bed ?? (s.left_on ? "Released" : "Unassigned"),
                   "Marking mode": s.marking_mode,
                   Joined: s.joined_on,
                   Exited: s.left_on,
                 }).map(([k, v]) => (
                   <div key={k}>
                     <dt>{k}</dt>
-                    <dd>{v || "—"}</dd>
+                    <dd>{v ?? "—"}</dd>
                   </div>
                 ))}
               </dl>
@@ -428,7 +498,7 @@ export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
                 }).map(([k, v]) => (
                   <div key={k}>
                     <dt>{k}</dt>
-                    <dd>{v || "—"}</dd>
+                    <dd>{v ?? "—"}</dd>
                   </div>
                 ))}
               </dl>
@@ -727,6 +797,35 @@ export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
   );
 }
 
+function BlockFilter({
+  hostel,
+  value,
+  onChange,
+}: {
+  hostel: string;
+  value: string;
+  onChange: (code: string) => void;
+}) {
+  const { data, error } = useData<{ id: string; code: string; name: string }[]>(
+    "/hostels/" + hostel + "/blocks",
+  );
+  if (error) return <span className="error">{error}</span>;
+  if (!data?.length && !value) return null;
+  return (
+    <select
+      aria-label="Filter by block"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">All blocks</option>
+      {data?.map((b) => (
+        <option key={b.id} value={b.code}>
+          {b.name} ({b.code})
+        </option>
+      ))}
+    </select>
+  );
+}
 export default function Students() {
   const { filter, hostels, write, open, navigate } = useDesk();
   const pending = filter.startsWith("unassigned:");
@@ -739,6 +838,7 @@ export default function Students() {
   const [hostel, setHostel] = useState(
       link ? "" : pending ? filter.slice(11) : room ? room[0] : filter,
     ),
+    [block, setBlock] = useState(""),
     [query, setQuery] = useState(""),
     [q, apply] = useState(""),
     [page, setPage] = useState(0),
@@ -756,6 +856,7 @@ export default function Students() {
     q,
     include_left: String(left),
   });
+  if (hostel && block) params.set("block", block);
   if (pending) params.set("unassigned", "true");
   if (room) params.set("room_id", room[1]);
   if (link) params.set("linked", String(link === "yes"));
@@ -820,6 +921,7 @@ export default function Students() {
             value={hostel}
             onChange={(e) => {
               setHostel(e.target.value);
+              setBlock("");
               setPage(0);
             }}
           >
@@ -830,6 +932,17 @@ export default function Students() {
               </option>
             ))}
           </select>
+          {hostel && !room && (
+            <BlockFilter
+              key={hostel}
+              hostel={hostel}
+              value={block}
+              onChange={(code) => {
+                setBlock(code);
+                setPage(0);
+              }}
+            />
+          )}
           <select
             aria-label="Filter by phone"
             value={link}
@@ -892,7 +1005,13 @@ export default function Students() {
                   <td>
                     <span className="compact">Block / Room </span>
                     {s.block || "—"} / {s.room || "—"}
-                    {s.bed && <small>Bed {s.bed}</small>}
+                    {s.bed ? (
+                      <small>
+                        Floor {s.floor} · Bed {s.bed}
+                      </small>
+                    ) : (
+                      !s.left_on && <small>Unassigned</small>
+                    )}
                   </td>
                   <td>
                     <span

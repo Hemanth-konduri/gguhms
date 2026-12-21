@@ -168,7 +168,7 @@ def test_system_health(client, world, admin):
     assert res.status_code == 200
     body = res.json()
     assert body["status"] == "ok"
-    assert body["schema_revision"] == "0008" and body["rooms_enabled"]
+    assert body["schema_revision"] == "0011" and body["rooms_enabled"]
     assert body["db_latency_ms"] >= 0
     assert isinstance(body["checks"], list) and len(body["checks"]) == 5
     # Ensure no secrets are ever leaked
@@ -185,6 +185,35 @@ def test_global_search(client, world, admin):
     assert set(body) == {"students", "hostels", "staff", "devices"}
     assert len(body["students"]) == 1
     assert body["students"][0]["roll_number"] == "21CS001"
+
+
+def test_phase2b7_dashboards(client, world, admin):
+    overview = client.get(API + "/administration/overview", headers=admin)
+    assert overview.status_code == 200
+    data = overview.json()
+    for field in (
+        "boys_hostels",
+        "girls_hostels",
+        "blocks_active",
+        "floors_active",
+        "rooms_total",
+        "capacity_total",
+        "occupied_beds",
+        "unassigned_students",
+        "active_coverage",
+        "scheduled_coverage",
+        "location_ready_blocks",
+        "location_total_blocks",
+    ):
+        assert field in data
+
+    # Scoped dashboard works for super_admin and wardens
+    admin_dash = client.get(API + "/hostels/dashboard", headers=admin)
+    assert admin_dash.status_code == 200
+    assert "by_category" in admin_dash.json()
+    wa_dash = client.get(API + "/hostels/dashboard", headers=world["wa"])
+    assert wa_dash.status_code == 200
+    assert "active_coverage" in wa_dash.json()
 
 
 def test_concurrent_admin_changes(client, admin):

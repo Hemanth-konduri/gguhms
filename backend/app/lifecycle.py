@@ -24,10 +24,14 @@ def cancel_pending(db, uid):
     )
 
 
-def invalidate(db, uid):
+def invalidate_location(db, uid):
     from .models import LocationChallenge
 
     db.execute(delete(LocationChallenge).where(LocationChallenge.student_id == uid))
+
+
+def invalidate(db, uid):
+    invalidate_location(db, uid)
     db.execute(
         update(RefreshToken)
         .where(RefreshToken.user_id == uid, RefreshToken.revoked_at.is_(None))

@@ -15,7 +15,12 @@ from app.main import app
 def test_flutter_client(world, client, admin):
     from .test_location import policy
 
-    url = "/api/v1/location/rules/" + world["a"]["id"]
+    hostel_id = world["a"]["id"]
+    block = client.post(
+        f"/api/v1/hostels/{hostel_id}/blocks", headers=admin, json={"code": "A", "name": "Test block"}
+    )
+    assert block.status_code == 201
+    url = f"/api/v1/location/rules/{hostel_id}?block_id={block.json()['id']}"
     assert client.post(url, headers=admin, json=policy()).status_code == 201
     flutter = shutil.which("flutter")
     assert flutter, "Install Flutter and run flutter pub get in mobile first"

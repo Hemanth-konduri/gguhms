@@ -1,7 +1,10 @@
 import { useState } from "react";
 import {
   ArrowRight,
+  BedDouble,
+  CalendarClock,
   ChevronRight,
+  LocateFixed,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -26,6 +29,18 @@ type Summary = {
   unassigned: string[];
   sessions: number;
   samples: number;
+  boys_hostels: number;
+  girls_hostels: number;
+  blocks_active: number;
+  floors_active: number;
+  rooms_total: number;
+  capacity_total: number;
+  occupied_beds: number;
+  unassigned_students: number;
+  active_coverage: number;
+  scheduled_coverage: number;
+  location_ready_blocks: number;
+  location_total_blocks: number;
   activity: { id: number; actor: string | null; action: string; at: string }[];
 };
 
@@ -78,6 +93,59 @@ export function Operations() {
             <small>Review unlinked student records</small>
           </div>
           <strong>{unlinked}</strong>
+          <ChevronRight />
+        </button>
+        <button
+          className="request"
+          onClick={() => navigate("Rooms & beds")}
+        >
+          <BedDouble />
+          <div>
+            Blocks, floors &amp; rooms
+            <small>
+              {data.blocks_active} blocks · {data.floors_active} floors ·{" "}
+              {data.rooms_total} rooms
+              {data.unassigned_students > 0
+                ? ` · ${data.unassigned_students} awaiting beds`
+                : ""}
+            </small>
+          </div>
+          <strong>
+            {data.occupied_beds}/{data.capacity_total}
+          </strong>
+          <ChevronRight />
+        </button>
+        <button
+          className="request"
+          onClick={() => navigate("Coverage")}
+        >
+          <CalendarClock />
+          <div>
+            Temporary coverage
+            <small>
+              {data.active_coverage} active now · {data.scheduled_coverage}{" "}
+              scheduled
+            </small>
+          </div>
+          <strong>{data.active_coverage}</strong>
+          <ChevronRight />
+        </button>
+        <button
+          className="request"
+          onClick={() => navigate("Location rules")}
+        >
+          <LocateFixed />
+          <div>
+            Block location rules
+            <small>
+              {data.location_total_blocks
+                ? `${data.location_ready_blocks} of ${data.location_total_blocks} active blocks enabled`
+                : "No active blocks yet"}
+            </small>
+          </div>
+          <strong>
+            {data.location_ready_blocks}/{data.location_total_blocks}
+          </strong>
           <ChevronRight />
         </button>
         <button className="request" onClick={() => navigate("Pilot survey")}>

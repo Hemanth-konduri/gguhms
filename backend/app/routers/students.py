@@ -19,7 +19,7 @@ from .. import housing
 from ..config import settings
 from ..db import get_db
 from ..deps import allowed_hostel_ids, audit, err, require_roles, scope
-from ..lifecycle import invalidate, lock_user, throttle
+from ..lifecycle import invalidate, invalidate_location, lock_user, throttle
 from ..models import (
     STAFF_ROLES,
     Allocation,
@@ -28,7 +28,9 @@ from ..models import (
     DeviceChangeRequest,
     EmailChange,
     Hostel,
+    PlacementEvent,
     RefreshToken,
+    Room,
     Student,
     User,
     now,
@@ -37,6 +39,7 @@ from ..notify import send_code
 from ..schemas import (
     ChangeEmail,
     ConfirmEmail,
+    ExitIn,
     ImportResult,
     StudentDeviceHistory,
     StudentDeviceRequestHistory,
@@ -78,10 +81,10 @@ def _out(db: Session, s: Student) -> StudentOut:
         > 0
     )
     a = db.get(Allocation, s.user_id) if housing.installed(db) else None
-    return _student_out(s, bound, a)
+    return _student_out(s, bound, a, db.get(Room, a.room_id).floor if a else None)
 
 
-def _student_out(s: Student, bound: bool, a: Allocation | None) -> StudentOut:
+def _student_out(s: Student, bound: bool, a: Allocation | None, floor: int | None) -> StudentOut:
     u = s.user
     return StudentOut(
         id=s.user_id,
@@ -90,6 +93,7 @@ def _student_out(s: Student, bound: bool, a: Allocation | None) -> StudentOut:
         email=u.email,
         phone=u.phone,
         hostel_id=s.hostel_id,
+        floor=floor,
         bed=a.bed if a else None,
         assignment_id=a.assignment_id if a else None,
         block=s.block,
@@ -167,12 +171,16 @@ def list_students(
     if room_id:
         query = query.where(
             select(Allocation.student_id)
+            .correlate(Student)
             .where(Allocation.student_id == Student.user_id, Allocation.room_id == room_id)
             .exists()
         )
     if unassigned and housing.installed(db):
         query = query.where(
-            ~select(Allocation.student_id).where(Allocation.student_id == Student.user_id).exists()
+            ~select(Allocation.student_id)
+            .correlate(Student)
+            .where(Allocation.student_id == Student.user_id)
+            .exists()
         )
     if linked is not None:
         has_phone = (
@@ -187,21 +195,21 @@ def list_students(
             or_(User.name.ilike(like), Student.roll_number.ilike(like), Student.room.ilike(like))
         )
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = list(
-        db.scalars(
-            query.options(joinedload(Student.user)).order_by(Student.roll_number).limit(limit).offset(offset)
-        )
-    )
-    ids = [s.user_id for s in rows]
+    page = query.options(joinedload(Student.user)).order_by(Student.roll_number).limit(limit).offset(offset)
+    # Read scope, student labels and the verified bed in one statement.
+    if housing.installed(db):
+        rows = db.execute(
+            page.add_columns(Allocation, Room.floor)
+            .outerjoin(Allocation, Allocation.student_id == Student.user_id)
+            .outerjoin(Room, Room.id == Allocation.room_id)
+        ).all()
+    else:
+        rows = [(s, None, None) for s in db.scalars(page)]
+    ids = [s.user_id for s, _, _ in rows]
     linked_ids = set(
         db.scalars(select(Device.student_id).where(Device.student_id.in_(ids), Device.status == "active"))
     )
-    allocations = (
-        {a.student_id: a for a in db.scalars(select(Allocation).where(Allocation.student_id.in_(ids)))}
-        if housing.installed(db)
-        else {}
-    )
-    items = [_student_out(s, s.user_id in linked_ids, allocations.get(s.user_id)) for s in rows]
+    items = [_student_out(s, s.user_id in linked_ids, a, floor) for s, a, floor in rows]
     for item in items:
         item.date_of_birth = item.parent_name = item.parent_phone = None
     return StudentPage(total=total, items=items)
@@ -236,7 +244,7 @@ def import_template(_: User = Depends(require_roles(*WRITE_ROLES))):
     wb = Workbook()
     ws = wb.active
     ws.title = "students"
-    ws.append(IMPORT_COLUMNS)
+    ws.append([*IMPORT_COLUMNS, "bed"])
     ws.append(
         [
             "21CS001",
@@ -249,6 +257,7 @@ def import_template(_: User = Depends(require_roles(*WRITE_ROLES))):
             "101",
             "Parent Name",
             "9000000001",
+            None,
         ]
     )
     buf = io.BytesIO()
@@ -334,21 +343,26 @@ def import_students(
     rows = iter(data)
     header = [(_cell(c) or "").lower() for c in next(rows, [])]
     missing = [c for c in IMPORT_COLUMNS if c not in header]
-    if any(header.count(c) > 1 for c in IMPORT_COLUMNS):
+    if any(header.count(c) > 1 for c in [*IMPORT_COLUMNS, "bed"]):
         raise err(400, "BAD_HEADER", "Duplicate columns.")
     if missing:
         raise err(400, "BAD_HEADER", "Missing columns: " + ", ".join(missing))
     col = {name: header.index(name) for name in IMPORT_COLUMNS}
-    hostels = {h.code.upper(): h for h in db.scalars(select(Hostel))}
+    if "bed" in header:
+        col["bed"] = header.index("bed")
+    allowed = allowed_hostel_ids(user, db)
+    lookup = select(Hostel)
+    if allowed is not None:
+        lookup = lookup.where(Hostel.id.in_(allowed))
+    hostels = {h.code.upper(): h for h in db.scalars(lookup)}
     targets = {
         hostels[code].id
         for r in data[1:]
         if len(r) > col["hostel_code"]
         if (code := str(r[col["hostel_code"]] or "").strip().upper()) in hostels
     }
-    allowed = allowed_hostel_ids(user, db)
     if targets:
-        housing.lock_hostels(db, *(targets if allowed is None else targets.intersection(allowed)))
+        housing.lock_hostels(db, *targets)
     created, errors = 0, []
     for row_no, row in enumerate(rows, start=2):
         if row is None or all(c in (None, "") for c in row):
@@ -362,7 +376,11 @@ def import_students(
             if hostel is None:
                 raise ValueError("unknown hostel_code")
             scope(user, db).check(hostel.id, housing.label(_cell(get("block"))))
+            bed = _cell(get("bed")) if "bed" in col else None
+            if bed and (not bed.isascii() or not bed.isdecimal() or len(bed) > 3):
+                raise ValueError("Bed must be a whole number from 1 to 500.")
             data = StudentIn(
+                bed=int(bed) if bed else None,
                 name=_cell(get("name")) or "",
                 roll_number=_cell(get("roll_number")) or "",
                 email=_cell(get("email")) or "",
@@ -431,6 +449,37 @@ def get_student(
     student_id: uuid.UUID, user: User = Depends(require_roles(*STAFF_ROLES)), db: Session = Depends(get_db)
 ):
     return _out(db, _get_scoped(db, user, student_id))
+
+
+@router.get("/{student_id}/placements")
+def placements(
+    student_id: uuid.UUID,
+    limit: int = Query(10, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(require_roles("super_admin")),
+    db: Session = Depends(get_db),
+):
+    # Former buildings can be outside even a current Warden's authorized area.
+    _get_scoped(db, user, student_id)
+    query = select(PlacementEvent).where(PlacementEvent.student_id == student_id)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    events = db.scalars(query.order_by(PlacementEvent.id.desc()).limit(limit).offset(offset))
+    return {
+        "total": total,
+        "items": [
+            {
+                "id": e.id,
+                "kind": e.kind,
+                "at": e.at,
+                "hostel": e.hostel,
+                "block": e.block,
+                "floor": e.floor,
+                "room": e.room,
+                "bed": e.bed,
+            }
+            for e in events
+        ],
+    }
 
 
 @router.get("/{student_id}/history", response_model=StudentHistoryOut)
@@ -538,6 +587,7 @@ def update_student(
         if housing.managed(db, s.hostel_id) or s.left_on:
             raise err(409, "USE_ALLOCATION", "Use Rooms to change a bed assignment.")
         if "block" in changes:
+            invalidate_location(db, student_id)
             scope(user, db).check(s.hostel_id, housing.label(changes["block"]))
             changes["block"] = housing.provisional_block(db, s.hostel_id, changes["block"])
     if "email" in changes:
@@ -581,10 +631,7 @@ def transfer_student(
     destination = housing.lock_hostels(db, s.hostel_id, body.hostel_id).get(body.hostel_id)
     if s.left_on or not destination or not destination.active or s.hostel_id == destination.id:
         raise err(400, "INVALID_TRANSFER", "Choose another active hostel for a current student.")
-    if "expected_assignment" in body.model_fields_set:
-        current = db.get(Allocation, s.user_id) if housing.installed(db) else None
-        if body.expected_assignment != (current.assignment_id if current else None):
-            raise err(409, "STALE", "Bed assignment changed. Refresh before transferring.")
+    housing.verify_assignment(db, s, body.expected_assignment)
     before = housing.position(db, s)
     housing.release(db, s)
     invalidate(db, s.user_id)
@@ -609,6 +656,7 @@ def transfer_student(
 def exit_student(
     student_id: uuid.UUID,
     request: Request,
+    body: ExitIn | None = None,
     user: User = Depends(require_roles(*WRITE_ROLES)),
     db: Session = Depends(get_db),
 ):
@@ -616,6 +664,7 @@ def exit_student(
     s = _get_scoped(db, user, student_id)
     if s.left_on is None:
         housing.lock_hostels(db, s.hostel_id)
+        housing.verify_assignment(db, s, body.expected_assignment if body else None)
         before = housing.position(db, s)
         housing.release(db, s)
         s.left_on = date.today()

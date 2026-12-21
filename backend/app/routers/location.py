@@ -15,10 +15,20 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..deps import audit, bearer, check_hostel_access, current_user, err, require_roles
+from ..deps import audit, bearer, check_hostel_access, current_user, err, require_roles, scope
 from ..geo import signed_edge_distance, to_xy
 from ..lifecycle import lock_user, throttle
-from ..models import STAFF_ROLES, Device, Hostel, LocationChallenge, LocationRule, User, now
+from ..models import (
+    STAFF_ROLES,
+    Block,
+    BlockLocationRule,
+    Device,
+    Hostel,
+    LocationChallenge,
+    LocationRule,
+    User,
+    now,
+)
 from ..security import verify_device_signature
 
 router = APIRouter(prefix="/location", tags=["location"])
@@ -145,13 +155,29 @@ def distance(db, p, polygon):
     )
 
 
-def latest(db, hid):
-    return db.scalar(
-        select(LocationRule)
-        .where(LocationRule.hostel_id == hid)
-        .order_by(LocationRule.version.desc())
-        .limit(1)
+def policy_query(hid, block_id):
+    if block_id is None:
+        return select(LocationRule).where(LocationRule.hostel_id == hid).order_by(LocationRule.version.desc())
+    return (
+        select(BlockLocationRule)
+        .where(BlockLocationRule.block_id == block_id)
+        .order_by(BlockLocationRule.version.desc())
     )
+
+
+def target(db, hid, block_id):
+    block = db.get(Block, block_id)
+    if not block or block.hostel_id != hid:
+        raise err(404, "BLOCK_UNKNOWN", "Block not found in this hostel.")
+    return block
+
+
+def has_blocks(db, hid):
+    return db.scalar(select(Block.id).where(Block.hostel_id == hid).limit(1)) is not None
+
+
+def latest(db, hid, block_id=None):
+    return db.scalar(policy_query(hid, block_id).limit(1))
 
 
 def output(r):
@@ -167,26 +193,38 @@ def output(r):
 
 
 @router.get("/rules/{hid}")
-def rules(hid: uuid.UUID, user: User = Depends(staff), db: Session = Depends(get_db)):
-    check_hostel_access(user, db, hid)
+def rules(
+    hid: uuid.UUID,
+    block_id: uuid.UUID | None = None,
+    user: User = Depends(staff),
+    db: Session = Depends(get_db),
+):
+    if block_id is None:
+        check_hostel_access(user, db, hid)
+    else:
+        access = scope(user, db)
+        if not access.full(hid) and hid not in access.visible():
+            raise err(403, "FORBIDDEN_BLOCK", "This area is outside your assignment.")
+        access.check(hid, target(db, hid, block_id).code)
     if not db.get(Hostel, hid):
         raise err(404, "HOSTEL_UNKNOWN", "Hostel not found.")
-    rows = db.scalars(
-        select(LocationRule)
-        .where(LocationRule.hostel_id == hid)
-        .order_by(LocationRule.version.desc())
-        .limit(10)
-    )
+    rows = db.scalars(policy_query(hid, block_id).limit(10))
     return {"versions": [output(r) for r in rows], "engine": "PostGIS" if spatial(db) else "Local pilot"}
 
 
-def publish(db, hid, version, body, request, user):
-    # Serialize cross-hostel overlap and access-point checks, including first publication.
+def publish(db, hid, block_id, version, body, request, user):
+    # Serialize scope changes and competing policy approvals.
+    actor = lock_user(db, user.id)
+    if not actor or actor.role != "super_admin" or actor.status != "active":
+        raise err(403, "FORBIDDEN", "Administrator access is no longer active.")
     db.execute(text("SELECT pg_advisory_xact_lock(47832025)"))
     h = db.get(Hostel, hid, with_for_update=True)
     if not h or (body and not h.active):
         raise err(409, "HOSTEL_INACTIVE", "Select an active hostel.")
-    old = latest(db, hid)
+    block = target(db, hid, block_id) if block_id else None
+    if body and ((block and not block.active) or (not block and has_blocks(db, hid))):
+        raise err(409, "BLOCK_REQUIRED", "Select an active block to publish its location policy.")
+    old = latest(db, hid, block_id)
     if version != (old.version if old else 0):
         raise err(409, "RULE_CHANGED", "Policy changed. Reload before publishing.")
     if body:
@@ -203,23 +241,32 @@ def publish(db, hid, version, body, request, user):
             .ext(distinct_on(LocationRule.hostel_id))
             .order_by(LocationRule.hostel_id, LocationRule.version.desc())
         )
-        for other in others:
+        block_policies = db.scalars(
+            select(BlockLocationRule)
+            .where(BlockLocationRule.block_id.is_distinct_from(block_id))
+            .ext(distinct_on(BlockLocationRule.block_id))
+            .order_by(BlockLocationRule.block_id, BlockLocationRule.version.desc())
+        )
+        for other in [*others, *block_policies]:
             if not other.enabled:
                 continue
             if set(body.bssids).intersection(other.bssids):
-                raise err(409, "SHARED_AP", "An access point already belongs to another hostel.")
+                raise err(409, "SHARED_AP", "An access point already belongs to another location policy.")
             adjacent = points(other.polygon)
             if (
                 signed_edge_distance(poly[0], adjacent) >= 0
                 or signed_edge_distance(adjacent[0], poly) >= 0
                 or any(crosses(e, f) for e in segments(poly) for f in segments(adjacent))
             ):
-                raise err(409, "OVERLAP", "Boundaries must not overlap or touch another active hostel rule.")
+                raise err(
+                    409, "OVERLAP", "Boundaries must not overlap or touch another active location policy."
+                )
     else:
         if not old or not old.enabled:
             raise err(409, "NOT_ACTIVE", "No active policy.")
         values = {k: getattr(old, k) for k in ("polygon", "bssids", "max_accuracy_m", "max_age_s")}
-    rule = LocationRule(hostel_id=hid, version=version + 1, approved_by=user.id, enabled=bool(body), **values)
+    values.update(version=version + 1, approved_by=user.id, enabled=bool(body))
+    rule = BlockLocationRule(block_id=block_id, **values) if block else LocationRule(hostel_id=hid, **values)
     db.add(rule)
     audit(
         db,
@@ -228,7 +275,12 @@ def publish(db, hid, version, body, request, user):
         "location.approved" if body else "location.suspended",
         "hostel",
         hid,
-        after={"version": rule.version, "access_points": len(rule.bssids), "corners": len(rule.polygon)},
+        after={
+            "version": rule.version,
+            "block_id": str(block_id) if block else None,
+            "access_points": len(rule.bssids),
+            "corners": len(rule.polygon),
+        },
     )
     db.commit()
     return output(rule)
@@ -236,16 +288,26 @@ def publish(db, hid, version, body, request, user):
 
 @router.post("/rules/{hid}", status_code=201)
 def approve(
-    hid: uuid.UUID, body: Policy, request: Request, user: User = Depends(admin), db: Session = Depends(get_db)
+    hid: uuid.UUID,
+    body: Policy,
+    request: Request,
+    block_id: uuid.UUID | None = None,
+    user: User = Depends(admin),
+    db: Session = Depends(get_db),
 ):
-    return publish(db, hid, body.expected_version, body, request, user)
+    return publish(db, hid, block_id, body.expected_version, body, request, user)
 
 
 @router.post("/rules/{hid}/suspend")
 def suspend(
-    hid: uuid.UUID, version: int, request: Request, user: User = Depends(admin), db: Session = Depends(get_db)
+    hid: uuid.UUID,
+    version: int,
+    request: Request,
+    block_id: uuid.UUID | None = None,
+    user: User = Depends(admin),
+    db: Session = Depends(get_db),
 ):
-    return publish(db, hid, version, None, request, user)
+    return publish(db, hid, block_id, version, None, request, user)
 
 
 def context(db, request, user, creds, action):
@@ -255,13 +317,20 @@ def context(db, request, user, creds, action):
     current_user(creds, db)
     hid = user.student.hostel_id
     hostel = db.get(Hostel, hid, with_for_update={"read": True})
-    rule = latest(db, hid)
+    block_id = None
+    if has_blocks(db, hid):
+        block_id = db.scalar(
+            select(Block.id).where(Block.hostel_id == hid, Block.code == user.student.block, Block.active)
+        )
+        if block_id is None:
+            raise err(409, "NOT_CONFIGURED", "Ask your Warden to confirm your block assignment.")
+    rule = latest(db, hid, block_id)
     if not hostel.active or not rule or not rule.enabled:
-        raise err(409, "NOT_CONFIGURED", "Location checks are unavailable for your hostel.")
+        raise err(409, "NOT_CONFIGURED", "Location checks are unavailable for your assigned area.")
     device = db.scalar(select(Device).where(Device.student_id == user.id, Device.status == "active"))
     if not device:
         raise err(401, "DEVICE", "Sign in on your linked phone.")
-    return rule, device
+    return hid, block_id, rule, device
 
 
 @router.post("/challenge")
@@ -271,7 +340,7 @@ def challenge(
     db: Session = Depends(get_db),
     creds: HTTPAuthorizationCredentials = Depends(bearer),
 ):
-    rule, device = context(db, request, user, creds, "location-start")
+    hid, block_id, rule, device = context(db, request, user, creds, "location-start")
     spatial(db)
     nonce = uuid.uuid4()
     stamp = now()
@@ -279,7 +348,8 @@ def challenge(
         LocationChallenge(
             student_id=user.id,
             device_id=device.id,
-            hostel_id=rule.hostel_id,
+            hostel_id=hid,
+            block_id=block_id,
             version=rule.version,
             nonce=nonce,
             issued_at=stamp,
@@ -318,14 +388,15 @@ def verify(
     db: Session = Depends(get_db),
     creds: HTTPAuthorizationCredentials = Depends(bearer),
 ):
-    rule, device = context(db, request, user, creds, "location-check")
+    hid, block_id, rule, device = context(db, request, user, creds, "location-check")
     token = db.get(LocationChallenge, user.id, with_for_update=True)
     stamp = now()
     if (
         not token
         or token.nonce != fix.nonce
         or token.device_id != device.id
-        or token.hostel_id != rule.hostel_id
+        or token.hostel_id != hid
+        or token.block_id != block_id
         or token.version != rule.version
         or stamp - token.issued_at > timedelta(seconds=90)
     ):
@@ -335,6 +406,14 @@ def verify(
     db.delete(token)
     result, reason = evaluate(db, rule, fix, stamp, token.issued_at)
     response = {"result": result, "reason": reason, "version": rule.version}
-    audit(db, request, user, "location.checked", "student", user.id, after=response)
+    audit(
+        db,
+        request,
+        user,
+        "location.checked",
+        "student",
+        user.id,
+        after={**response, "block_id": str(block_id)} if block_id else response,
+    )
     db.commit()
     return response

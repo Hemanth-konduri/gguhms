@@ -9,17 +9,21 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from .. import coverage_policy
 from ..config import settings
 from ..db import get_db
 from ..deps import audit, current_user, err, require_roles
 from ..lifecycle import cancel_pending, invalidate, lock_user, throttle
 from ..models import (
     STAFF_ROLES,
+    Allocation,
     ChiefCategory,
     Device,
     DeviceChangeRequest,
+    Hostel,
     OtpCode,
     RefreshToken,
+    Room,
     Student,
     User,
     WardenBlock,
@@ -306,8 +310,17 @@ def logout(body: RefreshIn, request: Request, response: Response, db: Session = 
 def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
     out = {"id": user.id, "name": user.name, "role": user.role, "email": user.email, "phone": user.phone}
     if user.role == "student":
-        s = user.student
+        s, hostel, bed, floor = db.execute(
+            select(Student, Hostel.name, Allocation.bed, Room.floor)
+            .join(Hostel, Hostel.id == Student.hostel_id)
+            .outerjoin(Allocation, Allocation.student_id == Student.user_id)
+            .outerjoin(Room, Room.id == Allocation.room_id)
+            .where(Student.user_id == user.id)
+        ).one()
         out["student"] = {
+            "hostel": hostel,
+            "floor": floor,
+            "bed": bed,
             "roll_number": s.roll_number,
             "hostel_id": s.hostel_id,
             "block": s.block,
@@ -315,6 +328,11 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
             "marking_mode": s.marking_mode,
         }
     elif user.role == "warden":
+        out["temporary_coverage"] = [
+            {"id": c.id, "hostel_id": c.hostel_id, "block": c.block, "ends_at": c.ends_at}
+            for c in coverage_policy.active_for(db, user.id)
+        ]
+        out["server_time"] = coverage_policy.now()
         out["block_ids"] = list(
             db.scalars(select(WardenBlock.block_id).where(WardenBlock.warden_id == user.id))
         )

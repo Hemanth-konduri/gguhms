@@ -5,13 +5,140 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .. import housing
 from ..db import get_db
 from ..deps import allowed_hostel_ids, audit, err, require_roles, scope
 from ..housing import active, label
-from ..models import STAFF_ROLES, Block, Device, Floor, Hostel, Room, Student, User
+from ..models import (
+    STAFF_ROLES,
+    Allocation,
+    Block,
+    Coverage,
+    CoverageCancellation,
+    Device,
+    Floor,
+    Hostel,
+    Room,
+    Student,
+    User,
+    now,
+)
 from ..schemas import BlockIn, BlockPatch, HostelIn, HostelOut, HostelPatch
+from .coverage import cancel_related
 
 router = APIRouter(prefix="/hostels", tags=["hostels"])
+
+
+@router.get("/dashboard")
+def hostel_dashboard(user: User = Depends(require_roles(*STAFF_ROLES)), db: Session = Depends(get_db)):
+    """Scoped live housing, category and temporary coverage summary for any staff role."""
+    s = scope(user, db)
+    allowed = s.visible()
+    blocks_q = select(func.count(Block.id)).where(Block.active, s.predicate(Block))
+    blocks_count = db.scalar(blocks_q) or 0
+
+    rooms_enabled = housing.installed(db)
+    rooms_count = 0
+    capacity_total = 0
+    occupied_beds = 0
+    unassigned_students = 0
+    if rooms_enabled:
+        rooms_count = db.scalar(select(func.count(Room.id)).where(s.predicate(Room))) or 0
+        capacity_total = db.scalar(select(func.sum(Room.capacity)).where(s.predicate(Room))) or 0
+        occupied_beds = (
+            db.scalar(
+                select(func.count(Allocation.student_id))
+                .join(Room, Room.id == Allocation.room_id)
+                .where(s.predicate(Room))
+            )
+            or 0
+        )
+        has_bed = select(Allocation.student_id).where(Allocation.student_id == Student.user_id).exists()
+        unassigned_students = (
+            db.scalar(
+                select(func.count(Student.user_id)).where(
+                    Student.left_on.is_(None),
+                    s.predicate(Student),
+                    ~has_bed,
+                )
+            )
+            or 0
+        )
+
+    categories: dict[str, dict[str, int]] = {}
+    for cat in ("boys", "girls"):
+        hq = select(Hostel.id).where(Hostel.active, Hostel.category == cat)
+        if allowed is not None:
+            hq = hq.where(Hostel.id.in_(allowed))
+        hostel_count = db.scalar(select(func.count()).select_from(hq.subquery())) or 0
+        student_count = (
+            db.scalar(
+                select(func.count(Student.user_id))
+                .join(Hostel, Hostel.id == Student.hostel_id)
+                .where(
+                    Hostel.active,
+                    Hostel.category == cat,
+                    Student.left_on.is_(None),
+                    s.predicate(Student),
+                )
+            )
+            or 0
+        )
+        cap = (
+            db.scalar(
+                select(func.sum(Room.capacity))
+                .join(Hostel, Hostel.id == Room.hostel_id)
+                .where(Hostel.active, Hostel.category == cat, s.predicate(Room))
+            )
+            or 0
+            if rooms_enabled
+            else 0
+        )
+        occ = (
+            db.scalar(
+                select(func.count(Allocation.student_id))
+                .join(Room, Room.id == Allocation.room_id)
+                .join(Hostel, Hostel.id == Room.hostel_id)
+                .where(Hostel.active, Hostel.category == cat, s.predicate(Room))
+            )
+            or 0
+            if rooms_enabled
+            else 0
+        )
+        if hostel_count > 0:
+            categories[cat] = {
+                "hostels": hostel_count,
+                "students": student_count,
+                "capacity": cap,
+                "occupied": occ,
+            }
+
+    stamp = now()
+    cancelled = select(CoverageCancellation.coverage_id)
+    active_covers = []
+    if user.role == "warden":
+        rows = db.execute(
+            select(Coverage.id, Hostel.name.label("hostel_name"), Coverage.block, Coverage.ends_at)
+            .join(Hostel, Hostel.id == Coverage.hostel_id)
+            .where(
+                Coverage.warden_id == user.id,
+                Coverage.id.not_in(cancelled),
+                Coverage.starts_at <= stamp,
+                Coverage.ends_at > stamp,
+            )
+            .order_by(Coverage.ends_at)
+        ).mappings()
+        active_covers = [dict(r) for r in rows]
+
+    return {
+        "blocks_count": blocks_count,
+        "rooms_count": rooms_count,
+        "capacity_total": capacity_total,
+        "occupied_beds": occupied_beds,
+        "unassigned_students": unassigned_students,
+        "by_category": categories,
+        "active_coverage": active_covers,
+    }
 
 
 @router.get("", response_model=list[HostelOut])
@@ -79,6 +206,10 @@ def update_hostel(
         raise err(404, "NOT_FOUND", "Hostel not found.")
     before = {"name": hostel.name, "active": hostel.active, "category": hostel.category}
     changes = body.model_dump(exclude_unset=True)
+    if body.active is False or ("category" in changes and changes["category"] != hostel.category):
+        cancel_related(
+            db, request, user, Coverage.hostel_id == hostel_id, "Hostel deactivated or category changed"
+        )
     if hostel.category and changes.get("category", hostel.category) != hostel.category:
         if db.scalar(
             select(Student.user_id).where(Student.hostel_id == hostel_id, Student.left_on.is_(None)).limit(1)
@@ -191,6 +322,14 @@ def update_block(
         if any(label(code) == block.code for code in residents):
             raise err(409, "HAS_RESIDENTS", "Reassign residents before deactivating this block.")
     before = block_details(block)
+    if body.active is False:
+        cancel_related(
+            db,
+            request,
+            user,
+            and_(Coverage.hostel_id == hostel_id, Coverage.block == block.code),
+            "Block deactivated",
+        )
     for key, value in body.model_dump(exclude_unset=True, exclude={"revision"}).items():
         setattr(block, key, value)
     block.revision += 1

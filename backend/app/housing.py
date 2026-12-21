@@ -57,6 +57,12 @@ def provisional_block(db, hid, value):
     return value
 
 
+def verify_assignment(db, student, expected):
+    current = db.get(Allocation, student.user_id) if installed(db) else None
+    if expected != (current.assignment_id if current else None):
+        raise err(409, "STALE", "Bed assignment changed. Refresh the student profile and try again.")
+
+
 def position(db, student):
     allocation = db.get(Allocation, student.user_id) if installed(db) else None
     return {

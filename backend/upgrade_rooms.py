@@ -43,16 +43,31 @@ def main():
     engine = create_engine(url, hide_parameters=True)
     with engine.connect() as db:
         versions = list(db.scalars(text("SELECT version_num FROM alembic_version")))
-        if versions not in (["0003"], ["0004"], ["0005"], ["0006"], ["0007"], ["0008"]):
-            raise SystemExit("Expected revision 0003 through 0008. No changes made.")
+        if versions not in (
+            ["0003"],
+            ["0004"],
+            ["0005"],
+            ["0006"],
+            ["0007"],
+            ["0008"],
+            ["0009"],
+            ["0010"],
+            ["0011"],
+        ):
+            raise SystemExit("Expected revision 0003 through 0011. No changes made.")
         print("Local database", url.database, "at revision", versions[0])
     cfg = Config("alembic.ini")
-    command.upgrade(cfg, "0008")
+    command.upgrade(cfg, "0011")
     with engine.begin() as db:
         if db.scalar(text("SELECT to_regrole('hostel_runtime') IS NOT NULL")) and db.scalar(
             text("SELECT has_table_privilege('hostel_runtime','students','INSERT')")
         ):
+            db.execute(text("GRANT SELECT, INSERT ON block_location_rules TO hostel_runtime"))
+            db.execute(text("GRANT SELECT ON placement_events TO hostel_runtime"))
             db.execute(text("GRANT SELECT, INSERT, UPDATE ON rooms TO hostel_runtime"))
+            db.execute(
+                text("GRANT SELECT, INSERT ON warden_coverage, coverage_cancellations TO hostel_runtime")
+            )
             db.execute(
                 text("GRANT SELECT, INSERT, DELETE ON chief_categories, warden_blocks TO hostel_runtime")
             )
@@ -70,6 +85,10 @@ def main():
         db.execute(text("SELECT code FROM blocks LIMIT 0"))
         db.execute(text("SELECT level FROM floors LIMIT 0"))
         db.execute(text("SELECT access_revision FROM users LIMIT 0"))
+        db.execute(text("SELECT assignment_id FROM placement_events LIMIT 0"))
+        db.execute(text("SELECT block_id FROM block_location_rules LIMIT 0"))
+        db.execute(text("SELECT ends_at FROM warden_coverage LIMIT 0"))
+        db.execute(text("SELECT coverage_id FROM coverage_cancellations LIMIT 0"))
         db.execute(text("SELECT category FROM chief_categories LIMIT 0"))
         db.execute(text("SELECT block_id FROM warden_blocks LIMIT 0"))
         db.execute(text("SELECT version FROM location_rules LIMIT 0"))
@@ -77,7 +96,7 @@ def main():
         db.execute(text("SELECT id FROM rooms LIMIT 0"))
         db.execute(text("SELECT student_id FROM bed_allocations LIMIT 0"))
     command.check(cfg)
-    print("Housing, location and staff access verified at revision 0008.")
+    print("Housing, location and staff access verified at revision 0011.")
 
 
 if __name__ == "__main__":

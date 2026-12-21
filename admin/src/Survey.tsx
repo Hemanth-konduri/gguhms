@@ -172,10 +172,13 @@ export default function Survey() {
   useEffect(() => {
     api<Hostel[]>("/hostels")
       .then((h) => {
-        const allowed=h.filter(x=>x.whole_hostel);
+        const allowed = h.filter((x) => x.whole_hostel);
         setHostels(allowed);
         if (allowed[0]) setHostelId(allowed[0].id);
-        else setError("No hostels available. Surveys require whole-hostel access.");
+        else
+          setError(
+            "No hostels available. Surveys require whole-hostel access.",
+          );
       })
       .catch((e) =>
         setError(e instanceof ApiError ? e.message : "Could not load hostels."),

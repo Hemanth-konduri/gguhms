@@ -9,16 +9,21 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
-from .. import housing
+from .. import coverage_policy, housing
 from ..config import settings
 from ..db import get_db
 from ..deps import require_roles
 from ..models import (
     STAFF_ROLES,
+    Allocation,
     AuditLog,
     Block,
+    BlockLocationRule,
+    Coverage,
+    CoverageCancellation,
     Device,
     DeviceChangeRequest,
+    Floor,
     Hostel,
     RefreshToken,
     Room,
@@ -39,8 +44,25 @@ router = APIRouter(
 def overview(db: Session = Depends(get_db)):
     stamp = now()
     wardens = select(User.id).where(User.status == "active", User.role == "warden")
-    covered = select(WardenHostel.hostel_id).where(WardenHostel.warden_id.in_(wardens))
-    granted = select(WardenBlock.block_id).where(WardenBlock.warden_id.in_(wardens))
+    current = (
+        select(Coverage.hostel_id, Coverage.block)
+        .where(Coverage.warden_id.in_(wardens), coverage_policy.active_at(stamp))
+        .subquery()
+    )
+    covered = (
+        select(WardenHostel.hostel_id)
+        .where(WardenHostel.warden_id.in_(wardens))
+        .union(select(current.c.hostel_id).where(current.c.block.is_(None)))
+    )
+    granted = (
+        select(WardenBlock.block_id)
+        .where(WardenBlock.warden_id.in_(wardens))
+        .union(
+            select(Block.id).join(
+                current, (Block.hostel_id == current.c.hostel_id) & (Block.code == current.c.block)
+            )
+        )
+    )
     has_blocks = select(Block.id).where(Block.hostel_id == Hostel.id, Block.active).exists()
     gaps = select(Hostel.code).where(Hostel.active, Hostel.id.not_in(covered), ~has_blocks)
     missing = (
@@ -57,12 +79,79 @@ def overview(db: Session = Depends(get_db)):
         .order_by(AuditLog.id.desc())
         .limit(5)
     )
+    rooms_enabled = housing.installed(db)
+    boys_hostels = (
+        db.scalar(select(func.count(Hostel.id)).where(Hostel.active, Hostel.category == "boys")) or 0
+    )
+    girls_hostels = (
+        db.scalar(select(func.count(Hostel.id)).where(Hostel.active, Hostel.category == "girls")) or 0
+    )
+    blocks_active = db.scalar(select(func.count(Block.id)).where(Block.active)) or 0
+    floors_active = db.scalar(select(func.count(Floor.id)).where(Floor.active)) or 0
+    rooms_total = (db.scalar(select(func.count(Room.id))) or 0) if rooms_enabled else 0
+    capacity_total = (db.scalar(select(func.sum(Room.capacity))) or 0) if rooms_enabled else 0
+    occupied_beds = (db.scalar(select(func.count(Allocation.student_id))) or 0) if rooms_enabled else 0
+    has_bed = select(Allocation.student_id).where(Allocation.student_id == Student.user_id).exists()
+    unassigned_students = (
+        db.scalar(select(func.count(Student.user_id)).where(Student.left_on.is_(None), ~has_bed)) or 0
+        if rooms_enabled
+        else 0
+    )
+    cancelled = select(CoverageCancellation.coverage_id)
+    active_coverage = (
+        db.scalar(
+            select(func.count(Coverage.id)).where(
+                Coverage.id.not_in(cancelled),
+                Coverage.starts_at <= stamp,
+                Coverage.ends_at > stamp,
+            )
+        )
+        or 0
+    )
+    scheduled_coverage = (
+        db.scalar(
+            select(func.count(Coverage.id)).where(
+                Coverage.id.not_in(cancelled),
+                Coverage.starts_at > stamp,
+            )
+        )
+        or 0
+    )
+    latest_block_rule = (
+        select(
+            BlockLocationRule.block_id,
+            BlockLocationRule.enabled,
+        )
+        .distinct(BlockLocationRule.block_id)
+        .order_by(BlockLocationRule.block_id, BlockLocationRule.version.desc())
+        .subquery()
+    )
+    location_ready_blocks = (
+        db.scalar(
+            select(func.count(Block.id))
+            .join(latest_block_rule, latest_block_rule.c.block_id == Block.id)
+            .where(Block.active, latest_block_rule.c.enabled.is_(True))
+        )
+        or 0
+    )
     return {
         "as_of": stamp,
         "wardens": db.scalar(select(func.count()).select_from(wardens.subquery())),
         "unassigned": sorted(db.scalars(gaps.union_all(missing))),
         "sessions": db.scalar(sessions),
         "samples": db.scalar(select(func.count(SurveySample.id))),
+        "boys_hostels": boys_hostels,
+        "girls_hostels": girls_hostels,
+        "blocks_active": blocks_active,
+        "floors_active": floors_active,
+        "rooms_total": rooms_total,
+        "capacity_total": capacity_total,
+        "occupied_beds": occupied_beds,
+        "unassigned_students": unassigned_students,
+        "active_coverage": active_coverage,
+        "scheduled_coverage": scheduled_coverage,
+        "location_ready_blocks": location_ready_blocks,
+        "location_total_blocks": blocks_active,
         "activity": [dict(row) for row in db.execute(activity).mappings()],
     }
 

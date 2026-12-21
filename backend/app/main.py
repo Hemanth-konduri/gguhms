@@ -13,6 +13,7 @@ from .routers import (
     administration,
     audit_log,
     auth,
+    coverage,
     devices,
     hostels,
     location,
@@ -35,6 +36,16 @@ async def lifespan(app):
                     OR has_table_privilege('audit_log','UPDATE,DELETE,TRUNCATE')
                     OR has_column_privilege('device_change_requests','public_key','UPDATE')
                     OR NOT has_table_privilege('audit_log','INSERT')
+                    OR NOT has_table_privilege('placement_events','SELECT')
+                    OR has_table_privilege('placement_events','DELETE,TRUNCATE')
+                    OR has_any_column_privilege('placement_events','INSERT,UPDATE')
+                    OR EXISTS (
+                        SELECT 1 FROM (VALUES ('warden_coverage'), ('coverage_cancellations'), ('block_location_rules')) AS t(tbl)
+                        WHERE has_table_privilege(tbl,'DELETE,TRUNCATE')
+                           OR has_any_column_privilege(tbl,'UPDATE')
+                           OR NOT has_table_privilege(tbl,'SELECT')
+                           OR NOT has_table_privilege(tbl,'INSERT')
+                    )
             """)
             )
             if unsafe:
@@ -93,7 +104,19 @@ app.add_middleware(
 )
 
 api = APIRouter(prefix="/api/v1")
-for module in (administration, auth, hostels, rooms, staff, students, devices, audit_log, survey, location):
+for module in (
+    administration,
+    auth,
+    coverage,
+    hostels,
+    rooms,
+    staff,
+    students,
+    devices,
+    audit_log,
+    survey,
+    location,
+):
     api.include_router(module.router)
 app.include_router(api)
 

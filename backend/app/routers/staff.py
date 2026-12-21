@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import delete, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from ..db import get_db
 from ..deps import audit, err, require_roles
@@ -14,6 +14,7 @@ from ..models import (
     AuditLog,
     Block,
     ChiefCategory,
+    Coverage,
     Hostel,
     RefreshToken,
     User,
@@ -23,10 +24,17 @@ from ..models import (
 )
 from ..schemas import PermissionRow, StaffActivityEntry, StaffActivityOut, StaffIn, StaffOut, StaffPatch
 from ..security import hash_password
+from .coverage import cancel_related
 
 router = APIRouter(prefix="/staff", tags=["staff"])
 
 PERMISSIONS_MATRIX = [
+    PermissionRow(
+        area="Temporary coverage",
+        super_admin="Schedule, cancel and review coverage",
+        chief_warden="No access",
+        warden="Use assigned area during the approved period only",
+    ),
     PermissionRow(
         area="Hostels",
         super_admin="Full access (create, edit, activate/deactivate)",
@@ -169,15 +177,25 @@ def _ensure_other_active_admin(db: Session, excluding_id: uuid.UUID) -> None:
 
 @router.get("", response_model=list[StaffOut])
 def list_staff(_: User = Depends(require_roles("super_admin")), db: Session = Depends(get_db)):
-    users = db.scalars(select(User).where(User.role.in_(STAFF_ROLES)).order_by(User.name))
+    # Read the version before any assignment rows. An intervening update
+    # must leave this form stale rather than pairing old grants with a new version.
+    users = db.scalars(
+        select(User)
+        .options(undefer(User.access_revision))
+        .where(User.role.in_(STAFF_ROLES))
+        .order_by(User.name)
+    )
     return [_out(db, u) for u in users]
 
 
 @router.get("/block-options")
 def block_options(_: User = Depends(require_roles("super_admin")), db: Session = Depends(get_db)):
-    return [dict(row) for row in db.execute(
-        select(Block.id,Block.hostel_id,Block.name,Block.code,Block.active).order_by(Block.name)
-    ).mappings()]
+    return [
+        dict(row)
+        for row in db.execute(
+            select(Block.id, Block.hostel_id, Block.name, Block.code, Block.active).order_by(Block.name)
+        ).mappings()
+    ]
 
 
 @router.get("/permissions", response_model=list[PermissionRow])
@@ -264,6 +282,14 @@ def update_staff(
     if changing:
         set_access(db, user, **grants)
         user.access_revision += 1
+    if changing or changes.get("status") == "disabled":
+        cancel_related(
+            db,
+            request,
+            actor,
+            or_(Coverage.warden_id == user.id, Coverage.regular_id == user.id),
+            "Staff role, status or assignments changed",
+        )
     if changing or changes.keys() & {"status", "password"}:
         invalidate(db, user.id)
     logged = {
