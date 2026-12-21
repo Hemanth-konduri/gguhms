@@ -8,6 +8,9 @@ import 'package:hostel_attendance/session.dart';
 class HousingApi extends Api {
   @override
   Future<dynamic> get(String path) async {
+    if (path == '/attendance/current') return {'status': 'unavailable'};
+    if (path == '/attendance/latest')
+      return {'starts_at': '2027-01-01T20:00:00Z', 'status': 'leave'};
     expect(path, '/auth/me');
     return {
       'id': 'student',
@@ -28,6 +31,47 @@ class HousingSession extends Session {
 }
 
 void main() {
+  testWidgets(
+      'Student can find account actions and review the location prompt on a narrow phone',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final session = HousingSession()
+      ..profile = {
+        'id': 'student',
+        'name': 'Ananya Rao',
+        'email': 'pilot@example.edu',
+        'student': {'hostel': 'APJ Abdul Kalam Hostel', 'roll_number': 'TEST01'}
+      };
+    await tester.pumpWidget(ProviderScope(
+        overrides: [sessionProvider.overrideWith((_) => session)],
+        child: const MaterialApp(home: StudentHome())));
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, Ananya'), findsOneWidget);
+    await tester.tap(find.text('Account'));
+    await tester.pumpAndSettle();
+    expect(find.text('TEST01'), findsOneWidget);
+    expect(find.text('Confirm email change'), findsOneWidget);
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    final roll = find.text('Check roll call');
+    await tester.scrollUntilVisible(roll.hitTestable(), 120);
+    await tester.pumpAndSettle();
+    await tester.tap(roll);
+    await tester.pumpAndSettle();
+    expect(find.text('Latest roll call · 2027-01-02 01:30 IST\nOn leave'),
+        findsOneWidget);
+    final location = find.text('Check hostel location');
+    await tester.scrollUntilVisible(location.hitTestable(), 120);
+    await tester.pumpAndSettle();
+    await tester.tap(location);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(FilledButton, 'Check location'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'Refresh replaces a provisional label with the verified placement',
       (tester) async {

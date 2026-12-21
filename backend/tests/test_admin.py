@@ -168,7 +168,7 @@ def test_system_health(client, world, admin):
     assert res.status_code == 200
     body = res.json()
     assert body["status"] == "ok"
-    assert body["schema_revision"] == "0013" and body["rooms_enabled"]
+    assert body["schema_revision"] == "0016" and body["rooms_enabled"]
     assert body["db_latency_ms"] >= 0
     assert isinstance(body["checks"], list) and len(body["checks"]) == 5
     # Ensure no secrets are ever leaked

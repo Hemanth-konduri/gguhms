@@ -27,6 +27,7 @@ export type Page =
   | "Coverage"
   | "Devices"
   | "Identity"
+  | "Roll calls"
   | "Phone changes"
   | "Pilot survey"
   | "Location rules"

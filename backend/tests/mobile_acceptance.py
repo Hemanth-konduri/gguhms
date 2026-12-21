@@ -13,15 +13,9 @@ from app.main import app
 
 
 def test_flutter_client(world, client, admin):
-    from .test_location import policy
+    from .test_attendance import open_for_student
 
-    hostel_id = world["a"]["id"]
-    block = client.post(
-        f"/api/v1/hostels/{hostel_id}/blocks", headers=admin, json={"code": "A", "name": "Test block"}
-    )
-    assert block.status_code == 201
-    url = f"/api/v1/location/rules/{hostel_id}?block_id={block.json()['id']}"
-    assert client.post(url, headers=admin, json=policy()).status_code == 201
+    call = open_for_student(client, admin, world)
     flutter = shutil.which("flutter")
     assert flutter, "Install Flutter and run flutter pub get in mobile first"
     with socket.socket() as sock:
@@ -45,6 +39,7 @@ def test_flutter_client(world, client, admin):
                     "--reporter",
                     "expanded",
                     f"--dart-define=API_URL=http://127.0.0.1:{port}/api/v1",
+                    f"--dart-define=CALL_ID={call}",
                     "test/mobile_api.dart",
                 ],
                 cwd=Path(__file__).resolve().parents[2] / "mobile",

@@ -29,6 +29,26 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON location_challenges TO hostel_runtime;
 -- A Phase 2B database can be provisioned before the consent migration.
 DO $$
 BEGIN
+    IF to_regclass('public.attendance_records') IS NOT NULL THEN
+        GRANT SELECT, INSERT, UPDATE (status, revision, recorded_at, recorded_by, reason)
+            ON public.attendance_records TO hostel_runtime;
+        DROP POLICY IF EXISTS api_only ON public.attendance_records;
+        CREATE POLICY api_only ON public.attendance_records FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+    END IF;
+    IF to_regclass('public.attendance_proofs') IS NOT NULL THEN
+        GRANT SELECT, INSERT, UPDATE (nonce, session_id, device_id, version, issued_at, consumed_at, location_ok, verified_at, verified_by)
+            ON public.attendance_proofs TO hostel_runtime;
+        DROP POLICY IF EXISTS api_only ON public.attendance_proofs;
+        CREATE POLICY api_only ON public.attendance_proofs FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+    END IF;
+    IF to_regclass('public.roll_calls') IS NOT NULL THEN
+        GRANT SELECT, INSERT ON public.roll_members, public.roll_calls TO hostel_runtime;
+        GRANT UPDATE (opened_at, closed_at, cancelled_at) ON public.roll_calls TO hostel_runtime;
+        DROP POLICY IF EXISTS api_only ON public.roll_calls;
+        DROP POLICY IF EXISTS api_only ON public.roll_members;
+        CREATE POLICY api_only ON public.roll_calls FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+        CREATE POLICY api_only ON public.roll_members FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+    END IF;
     IF to_regclass('public.identity_reviews') IS NOT NULL THEN
         GRANT SELECT, INSERT, UPDATE (status, decided_at, decided_by, outcome) ON public.identity_reviews TO hostel_runtime;
         GRANT SELECT, INSERT, DELETE ON public.face_templates, public.face_challenges TO hostel_runtime;

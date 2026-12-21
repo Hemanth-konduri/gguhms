@@ -1,5 +1,9 @@
 # Keep Gradle outside cloud-synced and non-ASCII workspace paths.
-param([string]$ApiUrl = 'http://10.0.2.2:8000/api/v1')
+param([string]$ApiUrl = 'http://10.0.2.2:8000/api/v1', [switch]$HostedPilot)
+if ($HostedPilot) {
+    if ($PSBoundParameters.ContainsKey('ApiUrl')) { throw 'Choose either HostedPilot or ApiUrl.' }
+    $ApiUrl = 'https://ggu-hostels.onrender.com/api/v1'
+}
 $ErrorActionPreference = 'Stop'
 $base = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $folder = 'ggu-' + [guid]::NewGuid().ToString('N')
@@ -27,8 +31,10 @@ try {
     flutter build apk --debug --no-pub "--dart-define=API_URL=$ApiUrl"
     if ($LASTEXITCODE) { throw 'APK build failed.' }
     New-Item -ItemType Directory -Force -Path $target | Out-Null
-    Copy-Item -LiteralPath 'build/app/outputs/flutter-apk/app-debug.apk' -Destination $target
-    Get-Item (Join-Path $target 'app-debug.apk')
+    $filename = if ($HostedPilot) { 'ggu-hostels-pilot.apk' } else { 'app-debug.apk' }
+    $artifact = Join-Path $target $filename
+    Copy-Item -LiteralPath 'build/app/outputs/flutter-apk/app-debug.apk' -Destination $artifact
+    Get-Item -LiteralPath $artifact
 } finally {
     Pop-Location
     $actual = (Resolve-Path -LiteralPath $stage).Path

@@ -1,0 +1,429 @@
+"""Roll-call evidence for supervised checks. Never trust a client verdict."""
+
+from datetime import timedelta
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import Field, StrictBool
+from sqlalchemy import and_, select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..deps import audit, bearer, err, require_roles
+from ..lifecycle import lock_user
+from ..models import (
+    STAFF_ROLES,
+    Allocation,
+    AttendanceProof,
+    AttendanceRecord,
+    Block,
+    Device,
+    Hostel,
+    RefreshToken,
+    RollCall,
+    RollMember,
+    Student,
+    User,
+    now,
+)
+from ..security import verify_device_signature
+from . import location, roll_calls
+
+router = APIRouter(prefix="/attendance", tags=["attendance"])
+LIFETIME = timedelta(seconds=90)
+REVIEW_TIME = timedelta(minutes=5)
+
+
+@router.get("/current")
+def current(user: User = Depends(location.student), db: Session = Depends(get_db)):
+    stamp = now()
+    call = db.scalar(
+        select(RollCall)
+        .join(RollMember)
+        .join(Block, Block.id == RollCall.block_id)
+        .join(Hostel, Hostel.id == Block.hostel_id)
+        .where(
+            RollMember.student_id == user.id,
+            Block.active,
+            Hostel.active,
+            Block.hostel_id == user.student.hostel_id,
+            Block.code == user.student.block,
+            RollCall.opened_at <= stamp,
+            RollCall.closed_at.is_(None),
+            RollCall.ends_at > stamp,
+        )
+    )
+    if not call:
+        return {"status": "unavailable"}
+    record = db.get(AttendanceRecord, (call.id, user.id))
+    if record:
+        return {
+            "status": "verified",
+            "attendance": record.status,
+            "call_id": call.id,
+            "ends_at": call.ends_at,
+        }
+    check_placement(db, call, user.id)
+    proof = db.get(AttendanceProof, (call.id, user.id))
+    state = "ready"
+    if proof and proof.verified_at:
+        state = "verified"
+    elif (
+        proof
+        and proof.location_ok
+        and proof.session_id == db.info["auth_session"]
+        and stamp < proof.consumed_at + REVIEW_TIME
+    ):
+        state = "awaiting_identity"
+    return {"status": state, "call_id": call.id, "ends_at": call.ends_at}
+
+
+def open_call(db, call_id, block_id):
+    # A shared row lock allows parallel students while serializing against early close.
+    call = db.scalar(
+        select(RollCall)
+        .where(RollCall.id == call_id, RollCall.block_id == block_id)
+        .with_for_update(read=True)
+    )
+    if not call or roll_calls.status(call, now()) != "open" or now() < call.opened_at:
+        raise err(409, "CALL_CLOSED", "This roll call is unavailable.")
+    return call
+
+
+def check_placement(db, call, student_id):
+    member = db.get(RollMember, (call.id, student_id))
+    placement = db.get(Allocation, student_id, with_for_update={"read": True})
+    if not member or not placement or not member.room or member.assignment_id != placement.assignment_id:
+        raise err(409, "PLACEMENT_CHANGED", "Ask your warden to check your roll-call placement.")
+
+
+def student_context(db, request, user, creds, call_id, action):
+    _, block_id, rule, device = location.context(db, request, user, creds, action)
+    call = open_call(db, call_id, block_id)
+    check_placement(db, call, user.id)
+    proof = db.get(AttendanceProof, (call.id, user.id))
+    if proof and proof.verified_at:
+        raise err(409, "ALREADY_VERIFIED", "Your check is already complete.")
+    return call, rule, device, proof
+
+
+@router.post("/{call_id}/challenge")
+def challenge(
+    call_id: UUID,
+    request: Request,
+    user: User = Depends(location.student),
+    db: Session = Depends(get_db),
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
+):
+    call, rule, device, proof = student_context(db, request, user, creds, call_id, "attendance-start")
+    stamp = now()
+    if stamp >= call.ends_at:
+        raise err(409, "CALL_CLOSED", "The roll call has ended.")
+    if proof is None:
+        proof = AttendanceProof(call_id=call.id, student_id=user.id)
+        db.add(proof)
+    proof.nonce = uuid4()
+    proof.session_id = db.info["auth_session"]
+    proof.device_id = device.id
+    proof.version = rule.version
+    proof.issued_at = stamp
+    proof.consumed_at = None
+    proof.location_ok = False
+    db.commit()
+    return {"nonce": proof.nonce, "expires_at": min(stamp + LIFETIME, call.ends_at)}
+
+
+@router.post("/{call_id}/verify")
+def verify(
+    call_id: UUID,
+    fix: location.Fix,
+    request: Request,
+    user: User = Depends(location.student),
+    db: Session = Depends(get_db),
+    creds: HTTPAuthorizationCredentials = Depends(bearer),
+):
+    call, rule, device, proof = student_context(db, request, user, creds, call_id, "attendance-check")
+    if (
+        not proof
+        or proof.consumed_at
+        or proof.nonce != fix.nonce
+        or proof.session_id != db.info["auth_session"]
+        or proof.device_id != device.id
+        or proof.version != rule.version
+        or not timedelta() <= now() - proof.issued_at < LIFETIME
+    ):
+        raise err(409, "CHECK_EXPIRED", "Start a fresh roll-call check.")
+    message = fix.message(f"attendance-v1|{call.id}")
+    if not verify_device_signature(device.key_alg, device.public_key, message, fix.signature):
+        raise err(403, "INVALID_PROOF", "Use your linked phone.")
+    result, reason = location.evaluate(db, rule, fix, now(), proof.issued_at)
+    stamp = now()
+    if stamp >= min(call.ends_at, proof.issued_at + LIFETIME):
+        raise err(409, "CHECK_EXPIRED", "Start a fresh roll-call check.")
+    proof.consumed_at = stamp
+    proof.location_ok = result == "pass"
+    audit(
+        db,
+        request,
+        user,
+        "attendance.location",
+        "roll_call",
+        call.id,
+        after={"reason": reason, "version": rule.version},
+    )
+    db.commit()
+    return {
+        "reason": reason,
+        "result": "awaiting_identity" if proof.location_ok else result,
+        "attendance_marked": False,
+    }
+
+
+@router.get("/{call_id}/pending")
+def pending(call_id: UUID, user: User = Depends(roll_calls.writer), db: Session = Depends(get_db)):
+    bid = db.scalar(select(RollCall.block_id).where(RollCall.id == call_id))
+    block = roll_calls.assigned_block(db, user, bid)
+    open_call(db, call_id, block.id)
+    rows = db.execute(
+        select(AttendanceProof.nonce, User.name, Student.roll_number)
+        .join(User, User.id == AttendanceProof.student_id)
+        .join(Student, Student.user_id == User.id)
+        .join(Device, Device.id == AttendanceProof.device_id)
+        .join(RefreshToken, RefreshToken.id == AttendanceProof.session_id)
+        .join(
+            RollMember,
+            and_(
+                RollMember.call_id == AttendanceProof.call_id,
+                RollMember.student_id == AttendanceProof.student_id,
+            ),
+        )
+        .join(Allocation, Allocation.student_id == Student.user_id)
+        .where(
+            Device.status == "active",
+            Device.student_id == Student.user_id,
+            RefreshToken.revoked_at.is_(None),
+            RefreshToken.expires_at > now(),
+            RefreshToken.device_id == Device.id,
+            Allocation.assignment_id == RollMember.assignment_id,
+            AttendanceProof.call_id == call_id,
+            AttendanceProof.location_ok,
+            AttendanceProof.verified_at.is_(None),
+            AttendanceProof.consumed_at > now() - REVIEW_TIME,
+            Student.left_on.is_(None),
+            User.status == "active",
+            Student.hostel_id == block.hostel_id,
+            Student.block == block.code,
+        )
+        .order_by(Student.roll_number)
+    )
+    return [dict(row) for row in rows.mappings()]
+
+
+class Confirmation(location.Strict):
+    nonce: UUID
+    checked_in_person: StrictBool
+
+
+@router.post("/{call_id}/confirm")
+def confirm(
+    call_id: UUID,
+    body: Confirmation,
+    request: Request,
+    user: User = Depends(roll_calls.writer),
+    db: Session = Depends(get_db),
+):
+    bid = db.scalar(select(RollCall.block_id).where(RollCall.id == call_id))
+    block = roll_calls.assigned_block(db, user, bid)
+    sid = db.scalar(
+        select(AttendanceProof.student_id).where(
+            AttendanceProof.call_id == call_id, AttendanceProof.nonce == body.nonce
+        )
+    )
+    if not sid or not body.checked_in_person:
+        raise err(409, "CHECK_REQUIRED", "Check the student's ID in person and refresh the queue.")
+    student = lock_user(db, sid)
+    hostel = db.get(Hostel, block.hostel_id, with_for_update={"read": True})
+    call = open_call(db, call_id, block.id)
+    check_placement(db, call, sid)
+    proof = db.get(AttendanceProof, (call.id, sid))
+    rule = location.latest(db, hostel.id, block.id)
+    device = db.get(Device, proof.device_id)
+    session = db.get(RefreshToken, proof.session_id, with_for_update={"read": True})
+    stamp = now()
+    if (
+        proof.nonce != body.nonce
+        or proof.verified_at
+        or not proof.location_ok
+        or not timedelta() <= stamp - proof.consumed_at < REVIEW_TIME
+        or stamp >= call.ends_at
+        or student.status != "active"
+        or student.student.left_on
+        or not hostel.active
+        or student.student.hostel_id != hostel.id
+        or student.student.block != block.code
+        or not rule
+        or not rule.enabled
+        or rule.version != proof.version
+        or device.status != "active"
+        or device.student_id != sid
+        or not session
+        or session.revoked_at
+        or session.expires_at <= stamp
+        or session.user_id != sid
+        or session.device_id != device.id
+    ):
+        raise err(409, "CHECK_EXPIRED", "Refresh the queue. A fresh student check may be needed.")
+    proof.verified_at = stamp
+    proof.verified_by = user.id
+    record = AttendanceRecord(
+        call_id=call.id, student_id=sid, status="present", recorded_by=user.id, recorded_at=stamp, revision=1
+    )
+    db.add(record)
+    audit(
+        db,
+        request,
+        user,
+        "attendance.recorded",
+        "roll_call",
+        call.id,
+        after={"student_id": str(sid), "status": "present", "revision": 1},
+    )
+    audit(
+        db,
+        request,
+        user,
+        "attendance.identity",
+        "roll_call",
+        call.id,
+        after={"student_id": str(sid), "method": "in_person"},
+    )
+    db.commit()
+    return {"result": "verified", "attendance_marked": True, "attendance": "present"}
+
+
+@router.get("/latest")
+def latest_record(user: User = Depends(location.student), db: Session = Depends(get_db)):
+    row = (
+        db.execute(
+            select(RollCall.starts_at, AttendanceRecord.status, AttendanceRecord.recorded_at)
+            .select_from(RollMember)
+            .join(RollCall)
+            .outerjoin(AttendanceRecord)
+            .where(RollMember.student_id == user.id, RollCall.opened_at.is_not(None))
+            .order_by(RollCall.starts_at.desc())
+            .limit(1)
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row else None
+
+
+def roster_call(db, user, call_id):
+    bid = db.scalar(select(RollCall.block_id).where(RollCall.id == call_id))
+    block = roll_calls.assigned_block(db, user, bid)
+    call = db.get(RollCall, call_id, with_for_update={"read": True})
+    if not call.opened_at:
+        raise err(409, "NO_ROSTER", "This roll call has no opening roster.")
+    return block, call
+
+
+@router.get("/{call_id}/roster")
+def roster(call_id: UUID, user: User = Depends(require_roles(*STAFF_ROLES)), db: Session = Depends(get_db)):
+    block, call = roster_call(db, user, call_id)
+    rows = db.execute(
+        select(RollMember, User, Student, AttendanceRecord)
+        .select_from(RollMember)
+        .join(User, User.id == RollMember.student_id)
+        .join(Student, Student.user_id == User.id)
+        .outerjoin(
+            AttendanceRecord,
+            and_(
+                AttendanceRecord.call_id == RollMember.call_id,
+                AttendanceRecord.student_id == RollMember.student_id,
+            ),
+        )
+        .where(RollMember.call_id == call_id)
+        .order_by(Student.roll_number)
+    )
+    items = []
+    for member, person, student, record in rows:
+        visible = user.role == "super_admin" or (
+            student.hostel_id == block.hostel_id and student.block == block.code and not student.left_on
+        )
+        items.append(
+            {
+                "student_id": member.student_id if visible else None,
+                "name": person.name if visible else "Former resident",
+                "roll_number": student.roll_number if visible else None,
+                "status": record.status if record else "pending",
+                "revision": record.revision if record else 0,
+                "reason": record.reason if record and visible else None,
+            }
+        )
+    return {"closed": roll_calls.status(call, now()) == "closed", "items": items}
+
+
+class Decision(location.Strict):
+    status: Literal["present", "absent", "late", "leave"]
+    revision: int = Field(strict=True, ge=0)
+    reason: str = Field(min_length=1, max_length=240)
+
+
+@router.post("/{call_id}/roster/{student_id}")
+def reconcile(
+    call_id: UUID,
+    student_id: UUID,
+    body: Decision,
+    request: Request,
+    user: User = Depends(roll_calls.writer),
+    db: Session = Depends(get_db),
+):
+    reason = body.reason.strip()
+    if not reason:
+        raise err(422, "REASON_REQUIRED", "Enter a reason for this decision.")
+    block, call = roster_call(db, user, call_id)
+    if roll_calls.status(call, now()) != "closed":
+        raise err(409, "STILL_OPEN", "Close the roll call before reconciling attendance.")
+    if not db.get(RollMember, (call.id, student_id)):
+        raise err(404, "NO_MEMBER", "Student unavailable for this roll call.")
+    lock_user(db, student_id)
+    student = db.get(Student, student_id)
+    if user.role != "super_admin" and (
+        student.left_on or student.hostel_id != block.hostel_id or student.block != block.code
+    ):
+        raise err(403, "FORMER_RESIDENT", "Ask a Super Admin to reconcile this entry.")
+    record = db.get(AttendanceRecord, (call.id, student_id))
+    revision = record.revision if record else 0
+    if revision != body.revision:
+        raise err(409, "STALE", "This decision has changed. Refresh the roster.")
+    if record and record.status == body.status:
+        raise err(409, "UNCHANGED", "Choose a different attendance status.")
+    before = {"status": record.status if record else "pending", "revision": revision}
+    if not record:
+        record = AttendanceRecord(call_id=call.id, student_id=student_id)
+        db.add(record)
+    record.status = body.status
+    record.revision = revision + 1
+    record.reason = reason
+    record.recorded_at = now()
+    record.recorded_by = user.id
+    audit(
+        db,
+        request,
+        user,
+        "attendance.reconciled",
+        "roll_call",
+        call.id,
+        before=before,
+        after={
+            "student_id": str(student_id),
+            "status": body.status,
+            "revision": record.revision,
+            "reason": reason,
+        },
+    )
+    db.commit()
+    return {"status": record.status, "revision": record.revision}

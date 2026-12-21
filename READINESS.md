@@ -1,6 +1,120 @@
 # Hostel attendance readiness
 
-**Phase 2B.6 passed local verification. Production and campus acceptance remain open.** Keep real student data and official attendance out of this build. A location result never creates an attendance record.
+## Phase 4E supervised pilot
+
+**Local verification passed. Cloud rollout and campus acceptance are pending.** Use test accounts and keep the paper register authoritative. Live face collection remains disabled. Recovery of the actual cloud snapshot and university-wide production approval remain open.
+
+The pending confirmation queue now excludes checks invalidated by changes to a student's placement, device or session. Regression coverage includes P-256 proofs, transfer after location verification, replay rejection and former-warden privacy. Mobile API acceptance covers phone replacement, a new signed check, confirmation, closure, correction and the updated student receipt.
+
+Local results include 126 backend tests, one Flutter-to-API test, seven Flutter tests, three admin session tests, Flutter analysis, targeted Python lint, the admin production build and Android pilot build. The database round trip, SQL Editor upgrade from 0013 to 0016, Alembic metadata check and encrypted restore with synthetic data passed locally. Android apksigner verified the debug APK v2 signature. SHA-256 `3c8641e75ec60aadd22ab0133ee8a8f8f1a86299a3797b6bcb083a5440fec764`.
+
+Follow the [manual rollout and field checks](DEPLOYMENT.md#phase-4e-manual-rollout). Verify fresh Android hardware signing and existing bindings on real phones. The server cannot independently verify device integrity. Play Integrity, App Attest and iOS hardware signing remain open. Record field results before closing 4E.
+
+## Phase 4D — Attendance records and corrections
+
+Local checks passed with 125 backend tests, one Flutter-to-API acceptance test, seven Flutter tests, three admin session tests, Flutter analysis, Python lint and the portal production build. Android apksigner verified the debug pilot APK v2 signature. The 160,637,267-byte build has SHA-256 `034e1ccdb5470b1a115841aef56a587ca76c16093360e479f809052faa5c49e8`.
+
+Implemented locally for the supervised pilot. Each frozen roster entry can have one attendance record. The server saves **present** in the same transaction as the warden's in-person ID confirmation and audit entries. An incomplete check stays pending. The university has yet to specify an automatic late threshold or absence policy, so staff make these decisions explicitly.
+
+- **Students** select **Check roll call** on Home. Complete the signed location check, show your student ID and check again for confirmation. After closure the app shows your latest roll call in IST and its current outcome. Staff reasons remain private.
+- **Assigned wardens and Super Admins** use **Operations → Roll calls → Roster**. After closure, search the frozen roster by roll number, name or status. Select **Record** or **Correct**, choose present, late, leave or absent and give a reason. Refresh after competing edits. The audit log retains the actor, time, student, roll call, prior and new status, revision and reason.
+- **Chief Wardens** can read the roster in their assigned scope. Former residents appear anonymously to wardens and chiefs. Super Admins handle former-resident decisions.
+
+Revision 0016 preserves earlier pilot proofs as evidence. Older checks need explicit reconciliation before they count as attendance. Local migration round trip, metadata checks and encrypted synthetic restore passed. Browser and physical-device acceptance, hardware integrity checks and cloud rollout remain pending. Take and verify a fresh cloud backup before applying the [0016 deployment steps](DEPLOYMENT.md#phase-4d-upgrade).
+
+## Phase 4C — Supervised roll-call verification
+
+124 backend tests passed. The Android debug pilot build produced `ggu-hostels-pilot.apk` (160,635,879 bytes). Android apksigner verified its v2 signature. SHA-256: `49a4da9ab8ede62455c9e9dea356da13e1e1a837bc086633a3735e823cf5fef0`.
+
+The student selects **Check roll call** on Home and confirms collection of one GPS reading and the connected Wi-Fi access point ID. The server checks the active block, confirmed bed assignment against the opening roster, current session, linked device and block policy. The signed message includes the roll-call ID and a single-use nonce. The challenge lasts at most 90 seconds and ends with the roll call. A signed failed location check consumes the challenge. The proof table stores the policy version and outcome without raw coordinates, Wi-Fi identifiers or photos.
+
+After location verification, the student shows their ID to an assigned warden or Super Admin. In **Operations → Roll calls**, staff compare the person and ID to the listed name and roll number before selecting **Confirm ID**. Confirmation expires after five minutes or at roll-call closure, whichever comes first. Students can check their status again from Home. This supervised pilot records verification evidence only. Continue using the existing attendance register.
+
+The pilot uses the linked software key and staff inspection. Hardware-backed key assurance and platform integrity attestation remain open. A compromised phone can falsify sensor input. Biometric capture remains disabled on the hosted service. Phase 4D will add attendance records and corrections.
+
+The local 0015 migration round trip, metadata comparison and encrypted synthetic restore passed. The Flutter-to-FastAPI test exercised a signed submission and rejected confirmation following phone replacement. All seven Flutter tests, Flutter analysis, the admin build, three session tests and Python lint checks passed. Physical device and browser acceptance are pending. A fresh verified cloud backup and the matching 0015 server release are required before using this pilot against the hosted API. See [deployment steps](DEPLOYMENT.md#phase-4c-upgrade).
+
+## Phase 4B — Scheduled block roll calls
+
+Local verification passed with 123 backend tests, one separate Flutter-to-API acceptance test, seven Flutter tests, three admin session tests, Ruff checks on the changed Python modules and the production portal build. The lifecycle test covers concurrent scheduling and opening, assignment isolation, early closure, cancellation, empty rosters, expiry and automatic closure.
+
+Implemented locally for the staff portal and API. In **Operations → Roll calls**, select the hostel and block, preview the window and select **Save schedule**. The default duration is 30 minutes. Super Admins and assigned wardens can save, open, cancel and close calls. Chief Wardens can inspect schedules in their assigned categories.
+
+Staff open a saved call during its IST window. The API checks server time and serializes competing changes per block. Adjacent windows are allowed. Cancelling an unopened call releases the slot. Closing early preserves the original reservation. At the deadline, the API reports an opened call as closed and an unopened call as expired. Automatic expiry is calculated from the deadline. Staff actions are audited.
+
+Opening saves the current active residents and their placement details in one transaction. Empty rosters cannot open. Residents awaiting placement remain visible in the totals. The runtime role has no edit or delete access to snapshot rows. Later room changes leave the opening roster intact. Student attendance submission remains a future phase.
+
+Revision 0014 adds roll_calls and roll_members. Local Alembic upgrade, downgrade, re-upgrade and metadata checks passed. Encrypted export and restore drills passed on isolated 0013 and 0014 databases, including synthetic roll-call data at 0014. Cloud release requires a fresh verified backup, the owner migration and the matching API release. See [deployment steps](DEPLOYMENT.md#phase-4b-upgrade). Browser acceptance and cloud rollout are pending.
+
+## Phase 4A — Roll-call planning preview
+
+Implemented and tested locally. In the staff portal, open **Operations → Roll calls**, select an active hostel and block, enter the Indian date and start time, then choose **Preview roll call**. The default duration is 30 minutes. The planner accepts 1–1,440 minutes and displays the end date when a window crosses midnight.
+
+The API checks staff scope and returns aggregate counts for current active residents, confirmed beds and pending placements. The selected date determines the proposed time window. Counts reflect the current roster at preview time. Previewing creates no schedule or attendance record.
+
+Local verification passed with 122 backend tests, one mobile API acceptance test, seven Flutter tests, three admin session tests and the production portal build. The expanded planner test also passed separately with block-only and chief warden coverage. Alembic upgrade, downgrade, re-upgrade and metadata checks ran on an isolated PostgreSQL test database. Phase 4A requires no schema change. Browser acceptance and hosted deployment are pending.
+
+| Remaining phase | Deliverable |
+|---|---|
+| 4C follow-up | Verify hardware-backed keys and platform integrity on supported devices before automated acceptance. |
+| 4E | Validate concurrency, device replacement, transfers, expiry and recovery in a supervised pilot alongside the manual register. |
+
+## Phase 3F — Android pilot
+
+The operator reported Phase 3F complete. Per-device field observations were not supplied. The following records what was independently verified during the build.
+
+The hosted pilot build uses `mobile/build-debug.ps1 -HostedPilot` and targets `https://ggu-hostels.onrender.com/api/v1`. The sign-in screen guides students and wardens through their respective email-code flows. Recording a survey locks the record button during permission checks and stops before upload if the screen was closed during sensor collection.
+
+The refreshed student pilot separates Home and Account. Seven Flutter tests passed, including narrow-screen navigation and the location prompt. Static analysis of the app passed. The tests use simulated sessions. The Android debug build produced `ggu-hostels-pilot.apk` (160,632,215 bytes). Android's apksigner verified its v2 signature. SHA-256: `bc2b475aaa9e8832492f872c9f99ab82ae6fa69d10c706c5deeb468c0af39289`.
+
+The hosted health and sign-in status endpoints initially returned HTTP 502. Both recovered on retry, reporting `status: ok` and `available: true`. ADB found no attached Android device during build verification. The field checklist below can be repeated with a synthetic student and an assigned pilot warden.
+
+1. Sign in on phone A with the student's email code. Restart the app and check the linked student and placement.
+2. Attempt student sign-in on phone B. Confirm that access requires approval. As the assigned warden, approve the request, then sign in again on B and verify that A loses access to protected data.
+3. With a whole-hostel warden assignment, deny location permission and retry after granting it. Record one approved survey spot on hostel Wi-Fi and confirm the GPS readings and access point in the survey report.
+4. Record device models, Android versions and results here before closing field acceptance. Use test accounts and omit OTPs and identifying student details.
+
+## Phase 3E — Cloud verification and recovery
+
+**Release verification completed on 21 December 2026 at 10:20 UTC.** The operator confirmed manual deployment and a successful Super Admin sign-in after deployment. The release required no cloud migration.
+
+### Post-deployment checks
+
+| Check | Evidence |
+|---|---|
+| Source | GitHub branch `deploy/ggu-hostels` points to [5e263c0](https://github.com/Hemanth-konduri/gguhms/commit/5e263c05651ef07ccd493d24912eff7ca3ec4e8b). All 55 checked build inputs matched the local workspace after text line-ending normalization. Main remains at `10a9aaa`. |
+| Live site | [GGU Hostels](https://ggu-hostels.onrender.com/) returned HTTP 200. Both served bundles, `index-nRpeWp71.js` and `index-BzpymL_a.css`, matched the local production build byte for byte. |
+| API | [Health](https://ggu-hostels.onrender.com/health) returned HTTP 200 and `{"status":"ok"}`. [Sign-in status](https://ggu-hostels.onrender.com/api/v1/sign-in-status) returned HTTP 200 and `{"available":true}`. |
+| Access control | Anonymous GETs to `/auth/me`, `/students`, `/administration/system-health`, `/audit-log` and `/biometrics/reviews` under `/api/v1` all returned HTTP 401. |
+| Response protections | All eight page and API checks returned `Cache-Control: no-store` and `Permissions-Policy: camera=(), microphone=()`. The root page also returned HSTS, nosniff, no-referrer and a policy blocking framing. |
+
+Verification used read-only HTTPS requests without browser automation. Live headers match the Phase 3E backend changes. The API does not expose its commit ID, so the exact running backend SHA was not independently confirmed. The authenticated login is operator-confirmed. The previous audit inspection predates this deployment.
+
+### Earlier verification and recovery evidence
+
+- Before this release, verified a signed-in- Verified a signed-in Super Admin dashboard, production mode, development OTP disabled, configured sender and a login audit event. The operator confirmed Brevo login and rotation of the exposed database credential in Supabase and Render. The old secret was not reused to test it.
+- A read-only Supabase check found revision 0013, PostGIS 3.3.7, row security on all 29 application tables, 29 runtime policies, zero direct grants detected for anon and authenticated in the tested operations, a restricted API role without audit edit/delete privileges and zero face templates. Role workflows for the remaining roles were tested locally with synthetic data.
+- The release checks verified TLS settings for Supabase, schema revision, database permissions and runtime policies at startup. Health returns 503 on database failure or schema mismatch. Password changes recheck session validity after locking. Audit redaction covers nested sensitive fields.
+- Passed 121 backend tests and one Flutter API integration test, three admin session tests, TypeScript/Vite build, Chrome workflow, Flutter analysis and six Flutter tests. Ruff, pip check, pinned Python advisory checks and npm audit passed. No fresh iOS or Docker build was verified locally.
+- Tested PostgreSQL dump/restore and a separate encrypted application snapshot restore on disposable PostgreSQL 18 using simulated Supabase roles. Compared all 29 tables. Invalid passphrases were rejected. The Windows rehearsal lacked PostGIS, which was verified separately on Supabase.
+- The operator reported successful encrypted cloud backup. File cloud-0013-20261221-101457.ggu was present locally with 10,082 bytes and the GGU-0013-v1 header. The real snapshot has not been independently decrypted or restored. Take a fresh verified backup before future migrations. See [local recovery procedure](DEPLOYMENT.md). Keep the previous working deployment available for rollback.
+
+## Phase 3 — Identity verification
+
+- **3A — Consent and supervised checks.** Students can request an in-person check or appeal without a camera. Staff review requests in Identity. Chief Wardens have read-only access and only Super Admin decides appeals. Students see outcomes and can withdraw consent. Staff can record withdrawal in the student profile.
+- **3B — Enrollment.** A linked phone signs a session-bound challenge. Staff confirm supervised enrollment after checking ID. The API stores an encrypted template. Tests covered rejection, withdrawal, exit, signature failure, reuse of a consumed challenge, template tampering and access outside the assigned hostel.
+- **3C — Local comparison pilot.** YuNet and SFace passed digest checks and blank-image inference. Matching tests used synthetic vectors. No real faces were collected. Two randomized turn sequences provide a movement check with limited spoof protection. No identity result marks attendance.
+- **3D — Open.** University approval, retention controls, independent presentation attack testing, false accept and rejection measurements, threshold calibration, iOS and physical device testing are pending. Production refuses biometric enablement. See [Phase 3 instructions and acceptance criteria](PHASE3.md).
+- Restored `%LOCALAPPDATA%\GGU Hostels\Backups\hostel_attendance_0011_20261221_134525.dump` in isolation. Rehearsed upgrade, rollback and re-upgrade. The local upgrade to 0013 preserved all 24 prior application tables. Verified restricted role permissions, zero rows in all four new tables, health HTTP 200 and anonymous policy and review HTTP 401. Earlier entries describe previous milestones.
+
+## Phase 2B.7 — Dashboard and access review
+
+- Verified hostel categories, block and floor inventory, bed allocation, permanent and temporary staff access, placement history, block GPS and Wi-Fi rules, and the scoped dashboards. The dashboard shows capacity, occupancy, unassigned residents and category summaries. Super Admin can also see staffing gaps, coverage periods and block policy readiness.
+- Permanent Warden and Chief Warden access now excludes deactivated hostels. New grants require active targets. Deactivation suspends permanent access until reactivation and cancels affected temporary coverage. Review permanent assignments before reactivating an area. Dashboard totals exclude inactive hostels. Tests compare whole-hostel, block-only and category views before and after deactivation.
+- Verified backup `%LOCALAPPDATA%\GGU Hostels\Backups\hostel_attendance_0011_20261221_132120.dump` in isolation. Both runs of the Phase 2B helper and the runtime grants preserved the data in all 24 application tables. The local database stays at 0011. The complete test suite also exercised the repository's newer revision 0012 on disposable PostgreSQL.
+- Provisioned the restricted local login `ggu_hostel_api` with membership in `hostel_runtime`. Verified the running API's connection through PostgreSQL and the local worker port. The API can read placement history and append audit, coverage and location policy records. Permission checks confirmed protection against direct history edits and deletion. Both dashboard queries agreed under this login. Health returned 200 and anonymous dashboard requests returned 401.
+- The API loads `backend/.env`. The separate owner URL is stored in `backend/.env.migrations` for the migration helper. Both files are excluded from version control and the Docker build. Earlier deployment notes below describe the state at each previous milestone.
+- The local database had one active block, zero block policies and zero survey samples at review. Campus acceptance requires measured block boundaries, campus IT verification of BSSIDs, coverage and placement reconciliation, and on-site checks on physical phones. PostGIS, Docker deployment and iOS verification remain open. A successful location check alone does not record attendance.
 
 ## Phase 2B.6 — Block-specific location verification
 
@@ -113,26 +227,26 @@ Chrome verified the overview, filtered links, synthetic phone registration, sear
 
 | Check | Result | Scope |
 |---|---|---|
-| Backend | **99 passed** | Python 3.13 and disposable PostgreSQL 18. Includes four permanent staff access tests and nine coverage tests. API transactions run with SET LOCAL ROLE hostel_runtime against the migrated schema. |
-| Schema | Passed | Local revision 0011 confirmed with no Alembic drift. Rollback and re-upgrade were tested only on disposable databases. |
+| Backend | **121 passed** | Python 3.13 and disposable PostgreSQL 18. Includes the inactive-hostel dashboard regression and nine temporary coverage tests. API transactions run with SET LOCAL ROLE hostel_runtime against the migrated schema. |
+| Schema | Passed | Local revision 0013 confirmed. Alembic reported no drift after the upgrade. Rollback and re-upgrade were tested only on disposable databases. |
 | Admin | **3 session tests and 1 Chrome workflow passed** | TypeScript and Vite production build passed. Session tests cover renewal, account separation and logout failures. |
-| Dependencies | Pinned versions checked | npm audit returned zero findings. pip check passed. Direct pip-audit checks of both pinned requirements files found no known vulnerabilities. Unlisted transitive dependencies were outside the direct Python check. |
-| Flutter | **5 tests and 1 integration workflow passed** | Flutter 3.41.5 analyzer clean. Tested API URL policy, student OTP, Warden password plus OTP screens, temporary survey access, student allocation refresh and linked-phone integration with a block policy. |
+| Dependencies | Passed within tested scope | pip check passed. npm audit and pip-audit of pinned Python requirements reported no known vulnerabilities. The Python audit excluded unlisted transitive dependencies. |
+| Flutter | **6 tests and 1 integration workflow passed** | Flutter 3.41.5 analyzer clean. Android debug APK built and verified with APK Signature Scheme v2. Tested manual identity fallback, API URL policy, student OTP, Warden password plus OTP screens, temporary survey access, student allocation refresh and linked-phone integration with a block policy. |
 | Static checks | Passed | Ruff checks on application and tests. Compose and workflow YAML parsed locally. Docker is unavailable on this machine. GitHub Actions has not run. |
 
 ## Findings and current controls
 
 | Area | Implemented | Verification or limit |
 |---|---|---|
-| OTP and secrets | No fallback logging. Production rejects development mode, weak or reused secrets, missing mail setup and unsafe origins. Verified STARTTLS and generic delivery failures. | Simulated SMTP success and failure, redaction, request validation and rollback tests. Live inbox pending. |
+| OTP and secrets | No fallback logging. Production rejects development mode, weak or reused secrets, missing mail setup and unsafe origins. Verified STARTTLS and generic delivery failures. | Simulated SMTP success and failure, redaction, request validation and rollback tests. Operator confirmed live Brevo OTP login. Delivery failures were simulated locally. |
 | Login and sessions | Database counters by source and account, superseded codes invalidated, single-use refresh tokens, absolute expiry, session-backed access checks and immediate server revocation on logout or credential changes. | Concurrent OTP and refresh checks, resend, throttling, logout race, password reset and disable/re-enable tests. |
 | Email changes | Direct edits blocked. A super admin initiates. A signed-in student verifies both mailboxes and all sessions end. | Role, wrong-code, successful confirmation and development-mode rejection tests. Requires SMTP and access to both addresses. |
 | Phone changes | Superseding requests use new IDs. The runtime role cannot edit submitted keys, metadata or timestamps. Requests expire after 24 hours. Replacements after unlinking still need approval. | Concurrent approvals, stale IDs, transfer, revocation, exit, expiry and column privilege tests. Native key assurance remains a Phase 4 requirement. |
 | Scope and privacy | Read/write rules tested across hostels. Family details omitted from roster pages. New audit entries redact sensitive fields. Runtime role cannot update, delete or truncate audit records. | Administrative, chief warden, assigned warden, other warden and student paths tested. Existing historical data needs a separate retention review. |
 | Clients | Browser refresh cookie with production Secure, HttpOnly, SameSite Strict, origin and custom header checks. Access token held in memory. Clients coordinate refresh. Mobile release builds require HTTPS. | API and JS tests with simulated clients. Local Chrome workflow passed. Staging and device tests still required. |
 | Spreadsheets | Import limits on bytes, expanded size, entries and rows. Reject worksheet formulas. Force exported text to literal cells. | Malformed, oversized, formula, duplicate, partial import and exported cell tests. |
-| Survey | Mock samples excluded from analysis and labelled in exports. Unknown Wi-Fi metadata distinguished in the API. GPS alone determines map colors. Any-network calculations labelled as simulations. | No access point approval or location enforcement until Phase 2. Verify on site before selecting thresholds. |
-| Operations | Non-root API image, explicit build inputs, private database network, loopback development API, unused Redis service removed. CI, runtime grants and expiration cleanup supplied. | Container build, real proxy, scheduled purge and hosted CI require deployment checks. Local Compose is development-only. |
+| Survey | Mock samples excluded from analysis and labelled in exports. Unknown Wi-Fi metadata distinguished in the API. GPS alone determines map colors. Any-network calculations labelled as simulations. | Block policies are available. Campus measurements and physical-device validation remain open. |
+| Operations | Non-root API image, explicit build inputs, verified TLS to the Supabase pooler, loopback development API, unused Redis service removed. CI, runtime grants and expiration cleanup supplied. | Live HTTPS checked. Independent image inspection, proxy trust review, scheduled purge and hosted CI remain open. Local Compose is development-only. |
 
 ## Gates before signing off Phase 1A
 
@@ -154,7 +268,7 @@ Keep the original phase numbers for traceability. Finish the shared foundation f
 | **1C — Expand administration** | 1C.1 through 1C.8 implemented and reviewed locally. System configuration is read-only in the portal. | Local regression and browser checks passed. Validate real room inventory, restricted deployment credentials and institutional policies before rollout. |
 | **0 — Validate the survey** | Validate survey classifications. Survey corners, floors, rooms, corridors, terrace, courtyard and outside distances on multiple phone models and at different times. Test map and Excel output. | For each hostel, record sample counts, missing fixes, indoor rejection and outdoor acceptance rates by device and zone. Agree thresholds before evaluating a separate validation set. Repeat weak areas. |
 | **2 — Verify location** | Local pilot implemented. Validate PostGIS, the satellite editor and physical devices before rollout. | Boundary, adjacent hostel, stale, mock, missing Wi-Fi and poor GPS cases pass automated tests. Independent field readings meet the agreed error limits. Ambiguous readings go to review. |
-| **2B — Hostel hierarchy** | Categories, blocks, floors, occupancy and staff permissions passed local verification through 2B.6 including temporary coverage, student placements and block location rules. | Verify campus staff assignments, student allocation, site measurements, access point ownership and end-to-end workflows before campus use. |
+| **2B — Hostel hierarchy** | Categories, blocks, floors, occupancy and staff permissions passed local verification through 2B.7 including temporary coverage, student placements and dashboards. | Verify campus staff assignments, student allocation, site measurements, access point ownership and end-to-end workflows before campus use. |
 | **3 — Verify identity** | Obtain institutional privacy approval before collecting faces. Define enrollment, liveness, one-to-one matching, encrypted templates, limited access, deletion and a supervised alternative. | Document false matches and rejections under varied lighting and device conditions. Demonstrate withdrawal, exit deletion, fallback and appeal handling. Keep biometrics disabled until approved. |
 | **4 — Record attendance** | Add time-zone-aware schedules, roster snapshots, server-opened roll calls, short-lived single-use challenges, device signatures, integrity checks and linked location and identity results. Enforce one record per student per roll call. Add leave, late, pending review and audited corrections. | Simultaneous retries yield one record. Closed windows, stale proofs and revoked devices cannot mark. Network failure has a recoverable state. A warden can reconcile every roster entry and review correction history. |
 | **5 — Report and reconcile** | Build scoped dashboards, PDF and Excel exports and approved absence email workflows with retries and duplicate suppression. | Totals match a controlled roster containing transfers, leave, corrections and unresolved cases. No cross-hostel data or premature absence emails. Verify recipients in a test mailbox. |

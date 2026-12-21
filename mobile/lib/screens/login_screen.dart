@@ -63,10 +63,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
-    } on PlatformException {
+    } on PlatformException catch (e) {
       if (mounted)
-        setState(() => _error =
-            'Could not access secure storage. Unlock your phone and try again.');
+        setState(() => _error = e.code == 'DEVICE_KEY'
+            ? 'Secure signing is unavailable on this phone. Ask your warden for an in-person check.'
+            : 'Could not access secure storage. Unlock your phone and try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -93,6 +94,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       style: Theme.of(context).textTheme.headlineMedium,
                       textAlign: TextAlign.center),
                   const SizedBox(height: 24),
+                  if (!_otpStep)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        _isStudent
+                            ? 'Use your roll number to receive an email code.'
+                            : 'Use your staff email and password to receive a code.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
                   if (!_otpStep) ...[
                     SegmentedButton<bool>(
                       segments: [

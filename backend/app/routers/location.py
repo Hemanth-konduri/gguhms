@@ -81,9 +81,9 @@ class Fix(Strict):
     bssid: str | None = Field(max_length=17, pattern=r"^(?:[a-f0-9]{2}:){5}[a-f0-9]{2}$")
     signature: str = Field(max_length=256)
 
-    def message(self):
+    def message(self, purpose="location-v1"):
         return (
-            f"location-v1|{self.nonce}|{self.lat_e7}|{self.lng_e7}|{self.accuracy_mm}|"
+            f"{purpose}|{self.nonce}|{self.lat_e7}|{self.lng_e7}|{self.accuracy_mm}|"
             f"{self.timestamp_ms}|{int(self.mock)}|{self.bssid or '-'}"
         ).encode()
 

@@ -16,6 +16,7 @@ dependencies:
   device_info_plus: ^10.1.0
   geolocator: ^13.0.1
   network_info_plus: ^6.0.0
+  camera: ^0.12.0+2
 
 dev_dependencies:
   flutter_test:
@@ -26,3 +27,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/ggu.png
+    - assets/campus.png

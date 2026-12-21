@@ -5,6 +5,7 @@
 !app/**/*.py
 !migrations/
 !migrations/**/*.py
+!migrations/versions/*.sql
 !migrations/script.py.mako
 **/.env*
 **/__pycache__/

@@ -53,6 +53,7 @@ import {
 } from "./ui";
 import Students, { StudentForm, ImportForm, Profile } from "./Students";
 import { Identity } from "./Identity";
+import { RollCalls } from "./RollCalls";
 import { BadgeCheck } from "lucide-react";
 import { Coverage, indiaTime } from "./Coverage";
 import { CalendarClock } from "lucide-react";
@@ -79,6 +80,7 @@ const icons = {
   "Rooms & beds": BedDouble,
   Devices: SmartphoneNfc,
   Identity: BadgeCheck,
+  "Roll calls": CalendarDays,
   "Phone changes": Smartphone,
   "Pilot survey": MapPinned,
   "Location rules": LocateFixed,
@@ -732,6 +734,7 @@ function Dashboard({
     Blocks: <Blocks key={filter} />,
     "Rooms & beds": <Rooms key={filter} />,
     Identity: <Identity />,
+    "Roll calls": <RollCalls key={revision} />,
     "Phone changes": <Requests />,
     "Audit log": admin && <Audit key={filter} />,
     "Pilot survey": <Survey key={revision} />,

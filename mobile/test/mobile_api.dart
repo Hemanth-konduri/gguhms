@@ -22,7 +22,7 @@ void main() {
     await login(first);
     expect(first.role, 'student');
     final challenge = await first.api.post('/location/challenge', {});
-    final fix = Position(
+    Position freshFix() => Position(
         latitude: 17.0005,
         longitude: 81.0005,
         timestamp: DateTime.now(),
@@ -35,7 +35,7 @@ void main() {
         speedAccuracy: 0);
     expect(
         await submitLocation(
-            first.api, challenge['nonce'], fix, '10:22:33:44:55:66'),
+            first.api, challenge['nonce'], freshFix(), '10:22:33:44:55:66'),
         'VERIFIED');
     final restored = Session();
     await restored.start();
@@ -57,6 +57,14 @@ void main() {
     expect(await revoked.renewOnce(), isFalse);
     await login(restored);
     expect(restored.loggedIn, isTrue);
+    const call = String.fromEnvironment('CALL_ID');
+    final path = '/attendance/$call';
+    final token = await restored.api.post('$path/challenge', {});
+    expect(
+        await submitLocation(
+            restored.api, token['nonce'], freshFix(), '10:22:33:44:55:66',
+            callId: call),
+        'AWAITING_IDENTITY');
 
     FlutterSecureStorage.setMockInitialValues({});
     final warden = Session();
@@ -84,6 +92,31 @@ void main() {
     expect(restored.loggedIn, isFalse);
     await login(replacement);
     expect(replacement.role, 'student');
+    expect(await warden.api.get('$path/pending'), isEmpty);
+    await expectLater(
+        warden.api.post('$path/confirm',
+            {'nonce': token['nonce'], 'checked_in_person': true}),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', 409)));
+    final fresh = await replacement.api.post('$path/challenge', {});
+    expect(
+        await submitLocation(
+            replacement.api, fresh['nonce'], freshFix(), '10:22:33:44:55:66',
+            callId: call),
+        'AWAITING_IDENTITY');
+    final marked = await warden.api.post(
+        '$path/confirm', {'nonce': fresh['nonce'], 'checked_in_person': true});
+    expect(marked['attendance_marked'], isTrue);
+    expect(
+        (await replacement.api.get('/attendance/latest'))['status'], 'present');
+    await warden.api.post('/roll-calls/$call/close', {});
+    final roster = await warden.api.get('$path/roster');
+    final entry = (roster['items'] as List).single;
+    await warden.api.post('$path/roster/${entry['student_id']}', {
+      'revision': entry['revision'],
+      'status': 'late',
+      'reason': 'Checked pilot register'
+    });
+    expect((await replacement.api.get('/attendance/latest'))['status'], 'late');
     await replacement.logout();
     await warden.logout();
   });

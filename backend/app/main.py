@@ -12,6 +12,7 @@ from .db import engine
 from .readiness import check_cloud_grants, check_hosted_url, database_ready
 from .routers import (
     administration,
+    attendance,
     audit_log,
     auth,
     biometrics,
@@ -19,6 +20,7 @@ from .routers import (
     devices,
     hostels,
     location,
+    roll_calls,
     rooms,
     staff,
     students,
@@ -134,7 +136,9 @@ app.add_middleware(
 api = APIRouter(prefix="/api/v1")
 for module in (
     administration,
+    attendance,
     auth,
+    roll_calls,
     biometrics,
     coverage,
     hostels,

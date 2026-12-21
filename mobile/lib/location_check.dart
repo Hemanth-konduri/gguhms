@@ -5,7 +5,8 @@ import 'api.dart';
 import 'device_key.dart';
 
 Future<String> submitLocation(
-    Api api, String nonce, Position fix, String? accessPoint) async {
+    Api api, String nonce, Position fix, String? accessPoint,
+    {String? callId}) async {
   final lat = (fix.latitude * 1e7).round();
   final lng = (fix.longitude * 1e7).round();
   final accuracy = (fix.accuracy * 1000).ceil();
@@ -14,9 +15,11 @@ Future<String> submitLocation(
   final ap =
       RegExp(r'^(?:[a-f0-9]{2}:){5}[a-f0-9]{2}$').hasMatch(raw) ? raw : null;
   final key = await DeviceKey.load();
+  final purpose = callId == null ? 'location-v1' : 'attendance-v1|$callId';
+  final endpoint = callId == null ? '/location' : '/attendance/$callId';
   final proof = await key.signBase64(
-      'location-v1|$nonce|$lat|$lng|$accuracy|$stamp|${fix.isMocked ? 1 : 0}|${ap ?? "-"}');
-  final response = await api.post('/location/verify', {
+      '$purpose|$nonce|$lat|$lng|$accuracy|$stamp|${fix.isMocked ? 1 : 0}|${ap ?? "-"}');
+  final response = await api.post('$endpoint/verify', {
     'nonce': nonce,
     'lat_e7': lat,
     'lng_e7': lng,
@@ -26,10 +29,13 @@ Future<String> submitLocation(
     'bssid': ap,
     'signature': proof,
   });
+  if (callId != null && response['result'] == 'awaiting_identity') {
+    return 'AWAITING_IDENTITY';
+  }
   return response['reason'] as String;
 }
 
-Future<String> checkLocation(Api api) async {
+Future<String> checkLocation(Api api, {String? callId}) async {
   if (!await Geolocator.isLocationServiceEnabled())
     return 'Turn on location services and try again.';
   var permission = await Geolocator.checkPermission();
@@ -39,7 +45,8 @@ Future<String> checkLocation(Api api) async {
       permission != LocationPermission.whileInUse) {
     return 'Allow precise location while using the app in phone settings.';
   }
-  final challenge = await api.post('/location/challenge', {});
+  final endpoint = callId == null ? '/location' : '/attendance/$callId';
+  final challenge = await api.post('$endpoint/challenge', {});
   final fix = await Geolocator.getCurrentPosition(
       locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 25)));
@@ -52,8 +59,11 @@ Future<String> checkLocation(Api api) async {
   } catch (_) {
     // Missing Wi-Fi evidence cannot produce a pass.
   }
-  final result = await submitLocation(api, challenge['nonce'], fix, wifi);
+  final result =
+      await submitLocation(api, challenge['nonce'], fix, wifi, callId: callId);
   return const {
+        'AWAITING_IDENTITY':
+            'Show your student ID to your warden within five minutes and before the roll call ends.',
         'VERIFIED': 'Location verified for this check only.',
         'MOCK_LOCATION': 'Simulated location detected. Contact your warden.',
         'STALE_FIX':

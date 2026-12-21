@@ -42,6 +42,69 @@ def new_id() -> uuid.UUID:
     return uuid.uuid4()
 
 
+class RollCall(Base):
+    __tablename__ = "roll_calls"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    block_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("blocks.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        Index("ix_roll_calls_block_start", "block_id", "starts_at"),
+        CheckConstraint("ends_at > starts_at AND ends_at <= starts_at + interval '24 hours'"),
+        CheckConstraint("opened_at IS NULL OR (opened_at >= starts_at AND opened_at < ends_at AND cancelled_at IS NULL)"),
+        CheckConstraint("closed_at IS NULL OR (opened_at IS NOT NULL AND closed_at >= opened_at AND closed_at <= ends_at)"),
+    )
+
+
+class RollMember(Base):
+    __tablename__ = "roll_members"
+    call_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("roll_calls.id"), primary_key=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id"), primary_key=True)
+    assignment_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    room: Mapped[str | None] = mapped_column(String(20))
+    bed: Mapped[int | None] = mapped_column(Integer)
+
+
+class AttendanceRecord(Base):
+    __tablename__ = "attendance_records"
+    call_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    status: Mapped[str] = mapped_column(String(12))
+    revision: Mapped[int] = mapped_column(default=1)
+    recorded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(String(240))
+    __table_args__ = (
+        ForeignKeyConstraint(["call_id", "student_id"], ["roll_members.call_id", "roll_members.student_id"]),
+        CheckConstraint("status IN ('present','late','leave','absent') AND revision > 0"),
+    )
+
+
+class AttendanceProof(Base):
+    __tablename__ = "attendance_proofs"
+    call_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    nonce: Mapped[uuid.UUID] = mapped_column(Uuid, unique=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    location_ok: Mapped[bool] = mapped_column(default=False)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    __table_args__ = (
+        ForeignKeyConstraint(["call_id", "student_id"], ["roll_members.call_id", "roll_members.student_id"]),
+        CheckConstraint("NOT location_ok OR consumed_at IS NOT NULL"),
+        CheckConstraint("(verified_at IS NULL) = (verified_by IS NULL)"),
+        CheckConstraint("verified_at IS NULL OR (location_ok AND verified_at >= consumed_at)"),
+    )
+
+
 class User(Base):
     __tablename__ = "users"
     access_revision: Mapped[int] = mapped_column(Integer, server_default="1", deferred=True)

@@ -1,6 +1,6 @@
 # Hostel Attendance System: Implementation Guide
 
-This repository covers the pilot survey, hostel management and Phase 2 location checks. Attendance marking is planned for Phase 4. See [readiness](READINESS.md) before using real data.
+This repository covers the pilot survey, hostel management, block location checks, identity review and supervised roll calls with attendance receipts and corrections. See [readiness](READINESS.md) before using real data.
 
 | Folder | What it is | Status |
 | --- | --- | --- |
@@ -239,11 +239,10 @@ Manual checks, including the cheating attempts that belong to this phase:
   active device; a database rule makes a second active device impossible.
 - A login from any other phone carries a different key, so it is refused and
   queued for the warden.
-- In Phase 1 the private key sits in the phone's encrypted storage. Before
-  go-live it must move to a hardware-backed, non-exportable key (Android
-  Keystore, iOS Secure Enclave) created in native code. The server already
-  accepts that key type (`p256`). This is scheduled with Phase 4, where each
-  attendance mark is signed.
+- Fresh Android bindings require a hardware-backed Android Keystore P-256
+  key. Existing software bindings and iOS use Ed25519 in secure storage.
+  Students sign roll-call proofs. Staff confirm identity before recording
+  attendance. Remote device attestation remains pending.
 
 ## 8. Staging and production controls
 
