@@ -6,7 +6,7 @@ Render builds the root Dockerfile in Singapore. The React admin site and FastAPI
 
 ## Setup mode
 
-If DATABASE_URL is absent, the server loads the admin assets and a setup handler only. Health reports `setup`. Sign-in stays disabled and business routes return 503. To activate the API, provision a fresh dedicated database, migrate to 0017 with PostGIS and restrict the runtime login. Prevent Supabase anonymous and authenticated Data API roles from accessing application tables. Confirm access with role tests. Never use the owner login in the hosted API.
+If DATABASE_URL is absent, the server loads the admin assets and a setup handler only. Health reports `setup`. Sign-in stays disabled and business routes return 503. To activate the API, provision a fresh dedicated database, migrate to 0018 with PostGIS and restrict the runtime login. Prevent Supabase anonymous and authenticated Data API roles from accessing application tables. Confirm access with role tests. Never use the owner login in the hosted API.
 
 Set these values under **Render → ggu-hostels → Environment**.
 
@@ -23,6 +23,23 @@ Set these values under **Render → ggu-hostels → Environment**.
 **Google app password on an SMTP-capable host**. Set MAIL_PROVIDER=gmail, SMTP_FROM and SMTP_USER to the Gmail or Workspace address, and SMTP_PASSWORD to a dedicated Google app password. Delivery uses smtp.gmail.com with STARTTLS on 587. [Free Render web services restrict SMTP ports](https://render.com/docs/free). Avoid saving a personal account password.
 
 Remove unused credentials when switching. Never put secrets in VITE_* variables, chat or source control. If delivery fails, switch MAIL_PROVIDER back to disabled and redeploy.
+
+## Phase 6 manual rollout
+
+The local API now requires **0018**. Wait until the matching source is on the deployment branch before migrating a live database. The previous hosted release expects 0017. Use a maintenance window and keep the prior release and recovery materials available.
+
+1. Pause app writes. Check `SELECT version_num FROM public.alembic_version;` in Supabase. Proceed from exactly one row at 0017. If already at 0018 skip the migration. Stop on an unexpected version.
+2. From a fresh PowerShell in `backend`, run `..\.venv\Scripts\python.exe cloud_backup.py`. Follow the encrypted backup procedure below. Stop unless the snapshot verifies and save a separate encrypted copy.
+3. Run `..\.venv\Scripts\python.exe phase6_upgrade.py 0017 | Set-Clipboard`. Review the complete SQL in a fresh SQL Editor query on the same project. Execute the transaction once as owner. Alternatively run Alembic upgrade 0018 with the owner login. Use only one method. Confirm 0018 and check row security on attendance_corrections, push_targets and push_jobs. Never manually edit the version.
+4. Deploy the matching API and admin portal together on Render with the existing restricted runtime login. Verify health, sign-in, the Corrections page and a test student's calendar before resuming use. Keep Firebase settings unset for the first non-push pilot. Calendar and review do not require Firebase.
+5. Install the matching APK over the existing pilot and test a finalized and a provisional call, a correction, rejection, duplicate submission, private staff notes, another account after logout and all three languages. An approved change does not resend or retract absentee emails. Staff must reconcile any earlier notices.
+
+### Optional Firebase delivery
+
+- Use a dedicated Firebase project and a server service account authorized only for Cloud Messaging delivery. Store its JSON as a private Render secret file outside the repository. Set `FCM_SERVICE_ACCOUNT_FILE` to its mounted path and `FCM_TOKEN_KEY` to an independent Fernet key from a secure secret store. Both values are required together. Keep server credentials and the encryption key out of the app and chat. Leave both blank to disable push.
+- The Android debug package is `in.edu.ggu.hostel_attendance.debug`. Use its Firebase app registration. Put only its public client settings in a local ignored `firebase-client.json` with keys `FCM_API_KEY`, `FCM_APP_ID`, `FCM_SENDER_ID` and `FCM_PROJECT_ID`. From the project root run `.\mobile\build-debug.ps1 -HostedPilot -FirebaseClient .\firebase-client.json`. The default APK built without this file cannot receive Firebase push.
+- For iOS register `in.edu.ggu.hostelAttendance`, provision the Push Notifications entitlement and APNs credentials for Firebase, then build on a Mac with that platform's four matching client defines. Verify the signed APNs environment for the target build. iOS has not been built in this workspace.
+- Use synthetic accounts to test a denied permission, opt-in, opt-out, token rotation, a locked phone, closed calls, active coverage, logout and reassignment. Notifications are generic and contain no attendance or personal details. Only trust the authenticated calendar. The production API polls while awake, so sleeping instances may delay alerts. Failed attempts are bounded and delivery is best effort. Keep outbound mail and push disabled during recovery. Do not replay restored device subscriptions without reviewing consent, expiry and current ownership.
 
 ## Phase 5B manual rollout
 
@@ -72,6 +89,6 @@ In a fresh PowerShell terminal in backend, run ..\.venv\Scripts\python.exe cloud
 
 The tool validates the expected project and login, enforces TLS verification and uses a repeatable-read, read-only transaction. It saves an encrypted .ggu file under %LOCALAPPDATA%\GGU Hostels\Backups and reopens it to verify authentication, archive integrity and row counts. To recheck later, run the same command with the quoted archive path as its argument. Keep a second encrypted copy on approved storage. Store the passphrase separately.
 
-Each snapshot includes bootstrap SQL and the full table set for its revision (29 tables for 0013, 31 for 0014, 32 for 0015, 33 for 0016 or 36 for 0017, including alembic_version). It is intended for the small pilot and fits the database in memory. It excludes Supabase platform configuration, storage buckets, managed authentication, database login secrets and Render settings. It is not a managed full-instance backup or point-in-time recovery service. Keep the local backup utility and SQL with the recovery materials.
+Each snapshot includes bootstrap SQL and the full table set for its revision (29 tables for 0013, 31 for 0014, 32 for 0015, 33 for 0016, 36 for 0017 or 39 for 0018, including alembic_version). It is intended for the small pilot and fits the database in memory. It excludes Supabase platform configuration, storage buckets, managed authentication, database login secrets and Render settings. It is not a managed full-instance backup or point-in-time recovery service. Keep the local backup utility and SQL with the recovery materials.
 
 For a recovery drill use a fresh, isolated PostgreSQL cluster and empty restore_test database at 127.0.0.1. Provision the prerequisite roles and schema from the reviewed archive bootstrap, then call cloud_backup.restore_local with a local privileged psycopg connection, archive Path and passphrase. This helper refuses cloud destinations. Check row counts, references, sequences and policies before planning recovery. Do not restore active credentials or sessions to production without a revocation and deletion review.

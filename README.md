@@ -276,4 +276,4 @@ All paths start with `/api/v1`. Full details at `/docs`.
 | 4. Roll calls and marking | Schedules, marking flow, Play Integrity / App Attest, hardware key | Google Play Console and Apple Developer accounts |
 | 5A. Attendance reports | Operations → Reports, daily attendance, absence review, Excel and browser print to PDF | Confirm how late arrivals and leave affect the rate |
 | 5B. Absentee email | [Super Admin recipient choices, delayed notices and delivery history](DEPLOYMENT.md#phase-5b-manual-rollout) | Verify authorized contacts, approve groups and test delivery before enabling |
-| 6. Notifications and student view | Push, calendar, monthly summary, Telugu and Hindi text | Firebase project |
+| 6. Student access | [Calendar, finalized monthly totals, correction review, student language picker and optional reminders](DEPLOYMENT.md#phase-6-manual-rollout) | Schema 0018, device acceptance, Firebase and APNs for live push |

@@ -117,6 +117,26 @@ void main() {
       'reason': 'Checked pilot register'
     });
     expect((await replacement.api.get('/attendance/latest'))['status'], 'late');
+    await warden.api.post('$path/finalize', {});
+    final start = DateTime.parse(
+            (await replacement.api.get('/attendance/latest'))['starts_at'])
+        .toUtc()
+        .add(const Duration(hours: 5, minutes: 30));
+    final month = '/student-calendar?year=${start.year}&month=${start.month}';
+    final calendar = await replacement.api.get(month);
+    expect(calendar['totals']['late'], 1);
+    expect(calendar['totals']['rate'], 100);
+    final receipt = (calendar['items'] as List).single;
+    expect(receipt['can_request'], true);
+    await replacement.api.post('/student-calendar/requests/$call',
+        {'revision': receipt['revision'], 'reason': 'Review test record'});
+    expect(
+        ((await replacement.api.get(month))['items'] as List).single['review'],
+        'pending');
+    expect(
+        (await replacement.api
+            .get('/student-calendar/preferences'))['reminders'],
+        false);
     await replacement.logout();
     await warden.logout();
   });

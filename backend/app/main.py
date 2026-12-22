@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from . import push
 from .absence import run
 from .config import settings
 from .db import engine
@@ -27,6 +28,7 @@ from .routers import (
     roll_calls,
     rooms,
     staff,
+    student_calendar,
     students,
     survey,
 )
@@ -72,16 +74,19 @@ async def lifespan(app):
             )
             if unsafe:
                 raise RuntimeError("Use a restricted application database login with runtime-grants.sql")
-    if settings.environment == "production" and not settings.dev_mode and settings.mail_provider != "disabled":
-        stop = asyncio.Event()
-        task = asyncio.create_task(run(stop))
-        try:
-            yield
-        finally:
-            stop.set()
-            await task
-    else:
+    stop = asyncio.Event()
+    tasks = []
+    if settings.environment == "production" and not settings.dev_mode:
+        push.initialize()
+        if push.enabled():
+            tasks.append(asyncio.create_task(push.run(stop)))
+        if settings.mail_provider != "disabled":
+            tasks.append(asyncio.create_task(run(stop)))
+    try:
         yield
+    finally:
+        stop.set()
+        await asyncio.gather(*tasks)
 
 
 app = FastAPI(
@@ -159,6 +164,7 @@ for module in (
     hostels,
     rooms,
     staff,
+    student_calendar,
     students,
     devices,
     audit_log,

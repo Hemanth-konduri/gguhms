@@ -33,3 +33,10 @@ opentelemetry-api==1.46.2
 opencv-python-headless==5.1.0.95
 numpy==2.5.5
 pillow==13.0.0
+google-auth[requests]==2.63.7
+pyasn1==0.6.5
+pyasn1_modules==0.4.2
+requests==2.34.2
+certifi==2026.11.20
+charset-normalizer==3.5.3
+urllib3==2.8.1

@@ -1,4 +1,4 @@
-"""Encrypted application data snapshots for revisions 0013 through 0017."""
+"""Encrypted application data snapshots for revisions 0013 through 0018."""
 
 import getpass
 import hashlib
@@ -27,7 +27,8 @@ MAGIC = b"GGU-0013-v1"
 
 
 def snapshot_tables(revision):
-    v16 = [name for name in TABLES if not name.startswith("absence_")]
+    v17 = [name for name in TABLES if name not in {"attendance_corrections", "push_targets", "push_jobs"}]
+    v16 = [name for name in v17 if not name.startswith("absence_")]
     previous = [name for name in v16 if name != "attendance_records"]
     if revision == "0013":
         return [name for name in previous if name not in {"roll_calls", "roll_members", "attendance_proofs"}]
@@ -38,6 +39,8 @@ def snapshot_tables(revision):
     if revision == "0016":
         return v16
     if revision == "0017":
+        return v17
+    if revision == "0018":
         return TABLES
     raise ValueError("Unexpected schema")
 
@@ -130,6 +133,9 @@ def export(conn, password, path):
         if revision >= "0017":
             bootstrap += b"\nBEGIN;\n" + (ROOT / "migrations/versions/0017_absence_mail.sql").read_bytes()
             bootstrap += b"\nUPDATE public.alembic_version SET version_num='0017';\nCOMMIT;\n"
+        if revision >= "0018":
+            bootstrap += b"\nBEGIN;\n" + (ROOT / "migrations/versions/0018_student_calendar.sql").read_bytes()
+            bootstrap += b"\nUPDATE public.alembic_version SET version_num='0018';\nCOMMIT;\n"
         archive.writestr("supabase-bootstrap.sql", bootstrap)
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
     encrypted = AESGCM(key(password, salt)).encrypt(nonce, buf.getvalue(), MAGIC)

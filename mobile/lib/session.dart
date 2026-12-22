@@ -2,12 +2,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api.dart';
+import 'alerts.dart';
 import 'device_key.dart';
 
 /// Login state for the whole app.
 class Session extends ChangeNotifier {
   Session() {
     api.onSessionLost = () {
+      clearPush();
       profile = null;
       notifyListeners();
     };
@@ -72,6 +74,7 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    if (role == 'student') await clearPush();
     await api.finishRenewal();
     final refresh = api.tokens?.refresh;
     if (refresh != null) {

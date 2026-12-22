@@ -1,3 +1,4 @@
+import '../strings.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -50,8 +51,8 @@ class _IdentityState extends State<IdentityScreen> {
   Future<void> request(String kind) => run(() async {
         await widget.api.post('/biometrics/reviews', {'kind': kind});
         return kind == 'manual'
-            ? 'Bring your university ID to your warden.'
-            : 'Sent to the Super Admin for review.';
+            ? t('Bring your university ID to your warden.')
+            : t('Sent to the Super Admin for review.');
       });
 
   Future<void> consent(bool grant) async {
@@ -119,7 +120,7 @@ class _IdentityState extends State<IdentityScreen> {
     final enabled = data?['biometrics_enabled'] == true;
     final granted = data?['consented_for_current_version'] == true;
     return Scaffold(
-        appBar: AppBar(title: const Text('Identity checks'), actions: [
+        appBar: AppBar(title: Text(t('identity')), actions: [
           IconButton(
               onPressed: busy ? null : () => run(),
               icon: const Icon(Icons.refresh),
@@ -130,24 +131,23 @@ class _IdentityState extends State<IdentityScreen> {
           if (message != null)
             Text(message!, style: Theme.of(context).textTheme.titleMedium),
           if (data != null) ...[
-            Text('In-person review',
+            Text(t('In-person review'),
                 style: Theme.of(context).textTheme.titleLarge),
-            const Text(
-                'Show your university ID to your warden. For a disputed result, ask the Super Admin to review it. These checks do not mark attendance.'),
+            Text(t(
+                'Show your university ID to your warden. For a disputed result, ask the Super Admin to review it. These checks do not mark attendance.')),
             if (!pending) ...[
               FilledButton(
                   onPressed: busy ? null : () => request('manual'),
-                  child: const Text('Request in-person check')),
+                  child: Text(t('Request in-person check'))),
               TextButton(
                   onPressed: busy ? null : () => request('appeal'),
-                  child: const Text('Request an appeal')),
+                  child: Text(t('Request an appeal'))),
             ] else
-              const Text(
-                  'Your request is pending. Refresh to see the decision.'),
+              Text(t('Your request is pending. Refresh to see the decision.')),
             const Divider(height: 32),
-            Text('Optional face checks',
+            Text(t('Optional face checks'),
                 style: Theme.of(context).textTheme.titleLarge),
-            if (!enabled) const Text('Face checks are currently disabled.'),
+            if (!enabled) Text(t('Face checks are currently disabled.')),
             if (enabled) Text(data['notice']),
             if (enabled && !granted)
               OutlinedButton(
@@ -171,7 +171,7 @@ class _IdentityState extends State<IdentityScreen> {
                   child: const Text('Withdraw consent')),
             if (reviews.isNotEmpty) ...[
               const Divider(height: 32),
-              Text('Recent requests',
+              Text(t('Recent requests'),
                   style: Theme.of(context).textTheme.titleLarge),
               for (final r in reviews)
                 ListTile(

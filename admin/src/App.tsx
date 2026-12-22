@@ -57,6 +57,7 @@ import Students, { StudentForm, ImportForm, Profile } from "./Students";
 import { Identity } from "./Identity";
 import { RollCalls } from "./RollCalls";
 import { AbsenceMail } from "./AbsenceMail";
+import { Corrections } from "./Corrections";
 import { Reports } from "./Reports";
 import { BadgeCheck } from "lucide-react";
 import { Coverage, indiaTime } from "./Coverage";
@@ -86,6 +87,7 @@ const icons = {
   Identity: BadgeCheck,
   "Roll calls": CalendarDays,
   Reports: ChartColumn,
+  Corrections: ScrollText,
   "Absentee emails": Mail,
   "Phone changes": Smartphone,
   "Pilot survey": MapPinned,
@@ -399,6 +401,7 @@ function GlobalSearch({ pages }: { pages: Page[] }) {
           "Audit log",
           "System",
           "Absentee emails",
+          "Corrections",
         ].includes(p)) &&
       (!term || p.toLowerCase().includes(term)),
   );
@@ -749,6 +752,7 @@ function Dashboard({
     Identity: <Identity />,
     "Roll calls": <RollCalls key={revision} />,
     Reports: <Reports />,
+    Corrections: admin && <Corrections />,
     "Absentee emails": admin && <AbsenceMail />,
     "Phone changes": <Requests />,
     "Audit log": admin && <Audit key={filter} />,
@@ -806,6 +810,7 @@ function Dashboard({
                         "Audit log",
                         "System",
                         "Absentee emails",
+                        "Corrections",
                       ].includes(p),
                   )
                   .map((p) => {

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, insert, literal, select
 from sqlalchemy.orm import Session
 
+from .. import push
 from ..db import get_db
 from ..deps import audit, err, require_roles, scope
 from ..models import STAFF_ROLES, Allocation, Block, Hostel, RollCall, RollMember, Room, Student, User, now
@@ -202,6 +203,7 @@ def change(
         if now() >= call.ends_at:
             raise err(409, "EXPIRED", "This window has ended.")
         call.opened_at = stamp
+        push.queue(db, call.id, "open")
     elif action == "close":
         call.closed_at = stamp
     else:

@@ -567,3 +567,42 @@ class AbsenceMail(Base):
         UniqueConstraint("call_id","recipient_id","kind",name="uq_absence_recipient"),
         Index("ix_absence_due","state","due"),
     )
+
+
+class Correction(Base):
+    __tablename__ = "attendance_corrections"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid,primary_key=True,default=new_id)
+    call_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    student_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    revision: Mapped[int]
+    reason: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(12),default="pending")
+    submitted: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
+    reviewed: Mapped[datetime|None] = mapped_column(DateTime(timezone=True))
+    reviewer: Mapped[uuid.UUID|None] = mapped_column(ForeignKey("users.id"))
+    decision: Mapped[str|None] = mapped_column(String(240))
+    __table_args__ = (
+        ForeignKeyConstraint(["call_id","student_id"],["attendance_records.call_id","attendance_records.student_id"]),
+        UniqueConstraint("call_id","student_id","revision",name="uq_correction_revision"),
+        Index("ix_correction_review","status","submitted"),
+    )
+
+
+class PushTarget(Base):
+    __tablename__ = "push_targets"
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("refresh_tokens.id",ondelete="CASCADE"),primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64),unique=True)
+    ciphertext: Mapped[str] = mapped_column(Text)
+    language: Mapped[str] = mapped_column(String(2))
+    reminders: Mapped[bool]
+    results: Mapped[bool]
+
+
+class PushJob(Base):
+    __tablename__ = "push_jobs"
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("push_targets.session_id",ondelete="CASCADE"),primary_key=True)
+    call_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("roll_calls.id"),primary_key=True)
+    event: Mapped[str] = mapped_column(String(32),primary_key=True)
+    due: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int]
+    __table_args__ = (Index("ix_push_due","due"),)

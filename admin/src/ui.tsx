@@ -29,6 +29,7 @@ export type Page =
   | "Identity"
   | "Roll calls"
   | "Reports"
+  | "Corrections"
   | "Absentee emails"
   | "Phone changes"
   | "Pilot survey"

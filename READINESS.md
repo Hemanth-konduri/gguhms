@@ -1,5 +1,19 @@
 # Hostel attendance readiness
 
+## Phase 6 student access and reminders
+
+The final 12-test calendar, attendance and reports regression run passed after separating private review notes from warden roster entries.
+
+**Local pilot only.** [Phase 6 rollout](DEPLOYMENT.md#phase-6-manual-rollout) requires a verified backup before upgrading from 0017 to 0018. No changes were applied to the hosted database or service.
+
+- **6A Personal calendar.** Students see only their opening roster entries by IST month, including multiple calls per day. Finalized results alone count toward the rate. Late counts as attended. Leave and pending entries are excluded.
+- **6B Corrections.** Students submit one reason per finalized revision. Super Admins review the oldest pending requests under Operations → Corrections. An approval updates the register and reports. Rejection leaves the record unchanged. Concurrent changes are checked. A direct roster correction supersedes an open request.
+- **6C Notifications.** Separate opt-ins for open roll calls and results or corrections. The API encrypts registration tokens, ties them to authenticated sessions and rechecks authorization before dispatch. Push is disabled without the optional Firebase configuration. The pilot APK below was built without Firebase client settings.
+- **6D Language and accessibility.** English, Telugu and Hindi are selectable on sign-in and in Account. Student calendar, correction, notification and core attendance text is localized. Some legacy prompts, server messages, staff screens and optional biometric text remain English. Confirm translations with native speakers and test large fonts on physical devices.
+- **6E Acceptance.** Local checks include 139 backend tests, the extended Flutter-to-API flow, 11 Flutter tests including three narrow-screen calendar scenarios, three admin session tests, production portal build, Flutter analysis and focused Python lint. The migration round trip, metadata check, manual SQL upgrade and encrypted synthetic restore at 0018 passed locally. Android apksigner verified the debug pilot v2 signature. SHA-256 `d0167a8685bbce90b256233e9383cf3748aeb3fa698313a9c6a78245d3f557d0`.
+
+Firebase delivery was mocked. Browser, real push including permissions and lock screens, iOS compilation, hosted migration, live recovery and campus acceptance remain open. Keep the manual register authoritative.
+
 ## Phase 5B configurable absentee email
 
 Local verification passed for the 134-test backend suite and a separate 70-test run covering the final contact revocation and transport changes. One Flutter-to-API integration test, eight Flutter tests, three admin session tests, the portal build and focused lint passed. The migration round trip, metadata check, SQL Editor upgrade from 0016 and encrypted synthetic restore at 0017 passed on isolated PostgreSQL. Mail tests used simulated delivery, including concurrent workers, correction handling and uncertain provider responses.

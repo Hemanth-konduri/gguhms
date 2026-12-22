@@ -39,8 +39,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         (!_isStudent && _password.text.isEmpty && !_otpStep) ||
         (_otpStep && _otp.text.length != 6)) {
       setState(() => _error = _otpStep
-          ? 'Enter the six-digit code.'
-          : 'Complete the sign-in fields.');
+          ? t('Enter the six-digit code.')
+          : t('Complete the sign-in fields.'));
       return;
     }
     setState(() {
@@ -94,12 +94,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       style: Theme.of(context).textTheme.headlineMedium,
                       textAlign: TextAlign.center),
                   const SizedBox(height: 24),
+                  if (!_otpStep) const LanguagePicker(),
                   if (!_otpStep)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: Text(
                         _isStudent
-                            ? 'Use your roll number to receive an email code.'
+                            ? t('studentHint')
                             : 'Use your staff email and password to receive a code.',
                         textAlign: TextAlign.center,
                       ),

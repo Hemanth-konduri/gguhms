@@ -1,3 +1,4 @@
+import 'strings.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 
@@ -37,13 +38,13 @@ Future<String> submitLocation(
 
 Future<String> checkLocation(Api api, {String? callId}) async {
   if (!await Geolocator.isLocationServiceEnabled())
-    return 'Turn on location services and try again.';
+    return t('Turn on location services and try again.');
   var permission = await Geolocator.checkPermission();
   if (permission == LocationPermission.denied)
     permission = await Geolocator.requestPermission();
   if (permission != LocationPermission.always &&
       permission != LocationPermission.whileInUse) {
-    return 'Allow precise location while using the app in phone settings.';
+    return t('Allow precise location while using the app in phone settings.');
   }
   final endpoint = callId == null ? '/location' : '/attendance/$callId';
   final challenge = await api.post('$endpoint/challenge', {});
@@ -51,7 +52,7 @@ Future<String> checkLocation(Api api, {String? callId}) async {
       locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 25)));
   if (!fix.accuracy.isFinite || fix.accuracy <= 0)
-    return 'GPS accuracy unavailable. Try again.';
+    return t('GPS accuracy unavailable. Try again.');
   String? wifi;
   try {
     wifi =
@@ -61,20 +62,22 @@ Future<String> checkLocation(Api api, {String? callId}) async {
   }
   final result =
       await submitLocation(api, challenge['nonce'], fix, wifi, callId: callId);
-  return const {
-        'AWAITING_IDENTITY':
-            'Show your student ID to your warden within five minutes and before the roll call ends.',
-        'VERIFIED': 'Location verified for this check only.',
-        'MOCK_LOCATION': 'Simulated location detected. Contact your warden.',
+  return {
+        'AWAITING_IDENTITY': t(
+            'Show your student ID to your warden within five minutes and before the roll call ends.'),
+        'VERIFIED': t('Location verified for this check only.'),
+        'MOCK_LOCATION': t('Simulated location detected. Contact your warden.'),
         'STALE_FIX':
-            'Check your phone clock and try again for a fresh GPS reading.',
-        'LOW_ACCURACY': 'Weak GPS signal. Move closer to a window and retry.',
-        'BOUNDARY_UNCERTAIN': 'Too close to the boundary. Try farther inside.',
-        'OUTSIDE': 'Location is outside your assigned area.',
+            t('Check your phone clock and try again for a fresh GPS reading.'),
+        'LOW_ACCURACY':
+            t('Weak GPS signal. Move closer to a window and retry.'),
+        'BOUNDARY_UNCERTAIN':
+            t('Too close to the boundary. Try farther inside.'),
+        'OUTSIDE': t('Location is outside your assigned area.'),
         'WIFI_MISMATCH':
-            'Connect to the registered Wi-Fi for your assigned area.',
-        'WIFI_UNAVAILABLE':
-            'Wi-Fi details unavailable. Check Wi-Fi and precise location permissions.',
+            t('Connect to the registered Wi-Fi for your assigned area.'),
+        'WIFI_UNAVAILABLE': t(
+            'Wi-Fi details unavailable. Check Wi-Fi and precise location permissions.'),
       }[result] ??
-      'Could not verify location. Contact your warden.';
+      t('Could not verify location. Contact your warden.');
 }

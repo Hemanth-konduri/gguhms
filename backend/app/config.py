@@ -37,7 +37,13 @@ class Settings:
     face_template_key = os.getenv("FACE_TEMPLATE_KEY", "")
     biometric_consent_version: str = os.getenv("BIOMETRIC_CONSENT_VERSION", "1.0").strip() or "1.0"
 
+    firebase_credentials = os.getenv("FCM_SERVICE_ACCOUNT_FILE", "").strip()
+    push_key = os.getenv("FCM_TOKEN_KEY", "").strip()
+
     def validate(self):
+        if bool(self.firebase_credentials) != bool(self.push_key):
+            raise RuntimeError("Configure both FCM_SERVICE_ACCOUNT_FILE and FCM_TOKEN_KEY, or neither")
+
         if self.environment not in ("development", "test", "production"):
             raise RuntimeError("Invalid APP_ENV")
         if self.dev_mode and self.environment == "production":

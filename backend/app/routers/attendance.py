@@ -10,6 +10,7 @@ from pydantic import Field, StrictBool
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
+from .. import push
 from ..absence import enqueue
 from ..db import get_db
 from ..deps import audit, bearer, err, require_roles
@@ -21,6 +22,7 @@ from ..models import (
     AttendanceRecord,
     AuditLog,
     Block,
+    Correction,
     Device,
     Floor,
     Hostel,
@@ -419,6 +421,23 @@ def reconcile(
     if not record:
         record = AttendanceRecord(call_id=call.id, student_id=student_id)
         db.add(record)
+    pending_review = db.scalar(
+        select(Correction)
+        .where(
+            Correction.call_id == call.id,
+            Correction.student_id == student_id,
+            Correction.revision == revision,
+            Correction.status == "pending",
+        )
+        .with_for_update()
+    )
+    if pending_review:
+        pending_review.status = "superseded"
+        pending_review.reviewed = now()
+        pending_review.reviewer = user.id
+        pending_review.decision = "Attendance changed during review."
+    if finalized(db, call.id):
+        push.queue(db, call.id, f"change-{revision + 1}", student_id)
     record.status = body.status
     record.revision = revision + 1
     record.reason = reason
@@ -686,7 +705,8 @@ def finalize(
         raise err(409, "INCOMPLETE", "Review all pending residents before finalizing.")
     if not call.closed_at:
         call.closed_at = min(now(), call.ends_at)
-    enqueue(db,call)
+    push.queue(db, call.id, "final")
+    enqueue(db, call)
     audit(db, request, user, "attendance.finalized", "roll_call", call.id)
     db.commit()
     return {"finalized": True}

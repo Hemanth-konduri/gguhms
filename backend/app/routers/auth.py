@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import jwt
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from .. import coverage_policy
@@ -24,6 +24,7 @@ from ..models import (
     DeviceChangeRequest,
     Hostel,
     OtpCode,
+    PushTarget,
     RefreshToken,
     Room,
     Student,
@@ -278,6 +279,7 @@ def refresh(body: RefreshIn, request: Request, response: Response, db: Session =
 @router.post("/logout")
 def logout(body: RefreshIn, request: Request, response: Response, db: Session = Depends(get_db)):
     web, row = session_row(db, body, request)
+    ended = [row.id] if row else []
     if row and not row.revoked_at:
         row.revoked_at = _utcnow()
     # A concurrent refresh may already have rotated the supplied secret.
@@ -291,11 +293,14 @@ def logout(body: RefreshIn, request: Request, response: Response, db: Session = 
         except (jwt.PyJWTError, ValueError, TypeError, AttributeError):
             pass
         else:
+            ended.append(sid)
             db.execute(
                 update(RefreshToken)
                 .where(RefreshToken.id == sid, RefreshToken.user_id == uid, RefreshToken.revoked_at.is_(None))
                 .values(revoked_at=_utcnow())
             )
+    if ended:
+        db.execute(delete(PushTarget).where(PushTarget.session_id.in_(ended)))
     db.commit()
     if web:
         response.delete_cookie(
