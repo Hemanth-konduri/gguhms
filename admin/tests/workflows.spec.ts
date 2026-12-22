@@ -49,6 +49,11 @@ test("GGU administration on disposable test data", async ({ page }) => {
     await expect(page.getByText("Hostel overview")).toBeVisible();
   };
   await login("admin@test.edu", "local-test-only");
+  const panel = page.getByRole("region", { name: "Attendance overview" });
+  await panel.getByRole("button", {name:"7 days"}).click();
+  await expect(panel.getByText("No roll calls opened in this period.")).toBeVisible();
+  await panel.getByText("View attendance report").click();
+  await expect(page.getByRole("heading",{name:"Attendance reports"})).toBeVisible();
   await button("Hostels").click();
   for (const name of [
     "Boys Hostel 1",
@@ -490,6 +495,8 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await button("Sign out").click();
   await form("Sign out");
   await login("chief@test.edu", "local-test-only");
+  await expect(panel.getByText(/Assigned categories/)).toBeVisible();
+  await expect(panel.getByText(/All pending corrections/)).toHaveCount(0);
   await expect(button("Corrections")).toHaveCount(0);
   await expect(button("Absentee emails")).toHaveCount(0);
   await expect(button("Coverage")).toHaveCount(0);

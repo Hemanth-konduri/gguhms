@@ -1,0 +1,86 @@
+.attendanceSummary {
+  padding: 20px;
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+.attendanceSummary small {
+  color: var(--sub);
+  display: block;
+}
+.attendanceTop,
+.attendanceActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.attendanceTop {
+  margin-bottom: 14px;
+}
+.attendanceRange {
+  display: flex;
+  background: var(--wash);
+  padding: 3px;
+  border-radius: 10px;
+}
+.attendanceRange button {
+  background: transparent;
+  color: var(--purple);
+  padding: 7px 10px;
+  font-size: 13px;
+  border: none;
+}
+.attendanceRange button[aria-pressed="true"] {
+  background: var(--purple);
+  color: white;
+}
+.attendanceCounts {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.attendanceCounts strong {
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.attendanceCounts div:first-child strong {
+  color: var(--purple);
+}
+.attendanceCounts div:nth-child(4) strong {
+  color: var(--rose);
+}
+.attendanceSummary .attendanceBlock {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  text-align: left;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 12px 0;
+  white-space: normal;
+}
+.attendanceBlock:first-of-type {
+  margin-top: 13px;
+}
+.attendanceBlock b {
+  color: var(--purple);
+}
+.attendanceActions {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+@media (max-width: 620px) {
+  .attendanceSummary {
+    padding: 15px;
+  }
+  .attendanceCounts {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .attendanceRange button {
+    min-height: 40px;
+  }
+}

@@ -37,12 +37,13 @@ const statuses = ["present", "late", "absent", "leave", "pending"] as const;
 const pageSize = 25;
 
 export function Reports() {
-  const { hostels } = useDesk();
-  const [start, from] = useState(() => day(6)),
-    [end, to] = useState(() => day(0));
-  const [hostel, select] = useState(""),
-    [block, choose] = useState(""),
-    [finalOnly, mode] = useState(true);
+  const { hostels, filter } = useDesk();
+  const initial = new URLSearchParams(filter);
+  const [start, from] = useState(() => initial.get("start") || day(6)),
+    [end, to] = useState(() => initial.get("end") || day(0));
+  const [hostel, select] = useState(initial.get("hostel") || ""),
+    [block, choose] = useState(initial.get("block") || ""),
+    [finalOnly, mode] = useState(initial.get("all") !== "1");
   const [tick, reload] = useState(0);
   const { data: blocks, error } = useData<Block[]>(
     hostel ? "/hostels/" + hostel + "/blocks" : null,

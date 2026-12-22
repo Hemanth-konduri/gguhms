@@ -12,7 +12,18 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import audit, err, require_roles, scope
-from ..models import STAFF_ROLES, AttendanceRecord, AuditLog, Block, Hostel, RollCall, RollMember, User, now
+from ..models import (
+    STAFF_ROLES,
+    AttendanceRecord,
+    AuditLog,
+    Block,
+    Correction,
+    Hostel,
+    RollCall,
+    RollMember,
+    User,
+    now,
+)
 from .roll_calls import IST
 
 router = APIRouter(prefix="/reports", tags=["reports"])
@@ -57,6 +68,8 @@ def attendance_report(
             RollCall.id,
             RollCall.starts_at,
             Hostel.name.label("hostel"),
+            Hostel.id.label("hostel_id"),
+            Block.id.label("block_id"),
             Block.name.label("block"),
             final.label("finalized"),
             *(func.count().filter(AttendanceRecord.status == status).label(status) for status in COUNTS[:-1]),
@@ -99,6 +112,64 @@ def attendance_report(
         calls.append({**row, **summarize(counts), "starts_at": row.starts_at.astimezone(IST).isoformat()})
     return dict(
         start=start, end=end, final_only=final_only, generated=now(), totals=summarize(totals), calls=calls
+    )
+
+
+@router.get("/overview")
+def overview(
+    response: Response,
+    days: int = 1,
+    user: User = Depends(require_roles(*STAFF_ROLES)),
+    db: Session = Depends(get_db),
+):
+    if days not in (1, 7, 30):
+        raise err(422, "RANGE", "Choose today, 7 days or 30 days.")
+    end = now().astimezone(IST).date()
+    start = end - timedelta(days=days - 1)
+    report = attendance_report(start, end, response, final_only=False, user=user, db=db)
+    blocks = {}
+    totals = dict.fromkeys(COUNTS, 0)
+    unfinished = pending = 0
+    for call in report["calls"]:
+        row = blocks.setdefault(
+            call["block_id"],
+            {
+                **{key: call[key] for key in ("hostel", "hostel_id", "block", "block_id")},
+                "counts": dict.fromkeys(COUNTS, 0),
+                "unfinished": 0,
+                "pending_beds": 0,
+                "finalized": 0,
+            },
+        )
+        if not call["finalized"]:
+            unfinished += 1
+            pending += call["pending"]
+            row["pending_beds"] += call["pending"]
+            row["unfinished"] += 1
+            continue
+        row["finalized"] += 1
+        for key in COUNTS:
+            row["counts"][key] += call[key]
+            totals[key] += call[key]
+    rows = []
+    for row in blocks.values():
+        row.update(summarize(row.pop("counts")))
+        rows.append(row)
+    rows.sort(key=lambda r: (-r["pending_beds"], -r["unfinished"], -r["absent"], r["hostel"], r["block"]))
+    return dict(
+        start=start,
+        end=end,
+        generated=report["generated"],
+        totals=summarize(totals),
+        finalized=len(report["calls"]) - unfinished,
+        unfinished=unfinished,
+        pending_beds=pending,
+        blocks=rows,
+        corrections=db.scalar(
+            select(func.count()).select_from(Correction).where(Correction.status == "pending")
+        )
+        if user.role == "super_admin"
+        else None,
     )
 
 

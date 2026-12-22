@@ -1,5 +1,11 @@
 # Hostel attendance readiness
 
+## Phase 7C Role-scoped attendance dashboard
+
+**Verified locally.** The overview shows today, seven days or thirty days in IST. Finalized counts and the attendance rate are separate from unfinished calls. Blocks with pending entries appear first. Opening a block carries the period and location into Reports. The API filters by current staff scope. Only Super Admins receive the university-wide pending correction count. Chief Wardens retain read-only access.
+
+Passed 153 backend tests, the Flutter API integration, 13 Flutter tests, six portal tests and the isolated Chrome workflow. Verified restricted scope, provisional and finalized totals, report navigation and narrow layouts. Portal build, Flutter analysis, Ruff and PostgreSQL migration round trip passed. No schema change or hosted deployment.
+
 ## Phase 7B security and privacy · 22 December 2026
 
 **Local verification passed. Deployment and campus acceptance are pending.** The local build includes Phase 7A. It still uses schema `0018` and requires no migration. No GitHub push, cloud write or live email was performed for this phase.

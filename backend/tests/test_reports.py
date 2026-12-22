@@ -31,6 +31,13 @@ def test_attendance_reports(client, admin, world):
         return client.get(path, headers=h, params={**params, **filters})
 
     assert get(w).json()["calls"] == []
+    overview = "/api/v1/reports/overview"
+    pending = client.get(overview, headers=chief).json()
+    assert pending["pending_beds"] == 2 and pending["unfinished"] == 1
+    assert pending["totals"]["rate"] is None and pending["corrections"] is None
+    assert client.get(overview, headers=world["wb"]).json()["blocks"] == []
+    assert client.get(overview + "?days=31", headers=w).status_code == 422
+    assert client.get(overview).status_code == 401
     assert get(w, final_only=False).json()["totals"] == dict(
         entries=2, pending=2, absent=0, late=0, present=0, leave=0, rate=None
     )
@@ -47,6 +54,10 @@ def test_attendance_reports(client, admin, world):
         assert client.post(base + "manual", headers=w, json=body).status_code == 200
     assert client.post(base + "finalize", headers=w).status_code == 200
     assert get(chief).json()["totals"]["rate"] == 50
+    summary = client.get(overview + "?days=7", headers=admin).json()
+    assert summary["corrections"] == 0 and summary["finalized"] == 1
+    assert summary["blocks"][0]["rate"] == 50 and summary["totals"]["absent"] == 1
+    assert "21CS001" not in str(summary)
     assert get(admin, hostel_id=world["b"]["id"]).json()["calls"] == []
     assert get(world["wb"], hostel_id=world["a"]["id"]).json()["calls"] == []
     assert get(w, start=day + timedelta(days=1), end=day + timedelta(days=1)).json()["calls"] == []

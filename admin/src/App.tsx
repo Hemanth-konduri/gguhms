@@ -59,6 +59,7 @@ import { RollCalls } from "./RollCalls";
 import { AbsenceMail } from "./AbsenceMail";
 import { Corrections } from "./Corrections";
 import { Reports } from "./Reports";
+import { AttendanceOverview } from "./AttendanceOverview";
 import { BadgeCheck } from "lucide-react";
 import { Coverage, indiaTime } from "./Coverage";
 import { CalendarClock } from "lucide-react";
@@ -236,12 +237,10 @@ function Overview() {
         title="Hostel overview"
         sub={"Welcome back, " + session.name.split(" ")[0] + "."}
       >
-        {admin && (
           <button onClick={refresh}>
             <RefreshCw />
             Refresh
           </button>
-        )}
         {write && (
           <>
             <button onClick={() => open(<ImportForm />)}>
@@ -255,6 +254,7 @@ function Overview() {
           </>
         )}
       </Title>
+      <AttendanceOverview />
       <div className="stats card flush">
         {stats.map(({ icon: Icon, title, n, page }) => (
           <button
@@ -734,7 +734,7 @@ function Dashboard({
     return () => document.removeEventListener("keydown", shortcut);
   }, [admin]);
   useEffect(() => {
-    if (page !== "Overview" || !admin) return;
+    if (page !== "Overview") return;
     const timer = window.setInterval(() => {
       if (!document.hidden) setRevision((n) => n + 1);
     }, 60000);
@@ -751,7 +751,7 @@ function Dashboard({
     "Rooms & beds": <Rooms key={filter} />,
     Identity: <Identity />,
     "Roll calls": <RollCalls key={revision} />,
-    Reports: <Reports />,
+    Reports: <Reports key={filter} />,
     Corrections: admin && <Corrections />,
     "Absentee emails": admin && <AbsenceMail />,
     "Phone changes": <Requests />,
