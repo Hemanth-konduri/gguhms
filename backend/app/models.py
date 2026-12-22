@@ -178,6 +178,11 @@ class Student(Base):
     block: Mapped[str | None] = mapped_column(String(20))
     room: Mapped[str | None] = mapped_column(String(20))
     date_of_birth: Mapped[date | None] = mapped_column(Date)
+    personal_email: Mapped[str | None] = mapped_column(String(254))
+    academic_year: Mapped[str | None] = mapped_column(String(20))
+    department: Mapped[str | None] = mapped_column(String(80))
+    branch: Mapped[str | None] = mapped_column(String(80))
+    section: Mapped[str | None] = mapped_column(String(20))
     parent_name: Mapped[str | None] = mapped_column(String(120))
     parent_phone: Mapped[str | None] = mapped_column(String(20))
     # pending = not yet enrolled; biometric = face enrolled (Phase 3); manual = warden marks

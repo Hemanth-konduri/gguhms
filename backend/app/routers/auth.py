@@ -329,10 +329,33 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
             "floor": floor,
             "bed": bed,
             "roll_number": s.roll_number,
+            "hostel_member_id": s.hostel_member_id,
             "hostel_id": s.hostel_id,
             "block": s.block,
             "room": s.room,
             "marking_mode": s.marking_mode,
+            "personal_email": s.personal_email,
+            "date_of_birth": str(s.date_of_birth) if s.date_of_birth else None,
+            "academic_year": s.academic_year,
+            "department": s.department,
+            "branch": s.branch,
+            "section": s.section,
+            "parent_name": s.parent_name,
+            "parent_phone": s.parent_phone,
+            "profile_complete": all(
+                bool(v)
+                for v in (
+                    s.hostel_member_id,
+                    s.date_of_birth,
+                    s.academic_year,
+                    s.department,
+                    s.branch,
+                    s.section,
+                    s.parent_name,
+                    s.parent_phone,
+                    user.phone,
+                )
+            ),
         }
     elif user.role == "warden":
         out["temporary_coverage"] = [

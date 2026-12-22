@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'screens/gate_home.dart';
 import 'screens/login_screen.dart';
 import 'screens/student_home.dart';
 import 'screens/warden_home.dart';
@@ -27,6 +28,8 @@ class HostelApp extends ConsumerWidget {
       home = const LoginScreen();
     } else if (session.role == 'student') {
       home = const StudentHome();
+    } else if (session.role == 'gate_security') {
+      home = const GateHome();
     } else {
       home = const WardenHome();
     }

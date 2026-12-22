@@ -75,6 +75,8 @@ class Api {
   Future<dynamic> get(String path) => _send('GET', path);
   Future<dynamic> post(String path, [Map<String, dynamic>? body]) =>
       _send('POST', path, body);
+  Future<dynamic> patch(String path, [Map<String, dynamic>? body]) =>
+      _send('PATCH', path, body);
 
   Future<dynamic> _send(String method, String path,
       [Map<String, dynamic>? body, bool retried = false]) async {

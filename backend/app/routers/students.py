@@ -450,6 +450,136 @@ def import_students(
     return ImportResult(created=created, errors=errors)
 
 
+@router.get("/me/profile")
+def get_own_profile(
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+):
+    s = db.get(Student, user.id)
+    if s is None or s.left_on is not None:
+        raise err(403, "INACTIVE_STUDENT", "Active student record required.")
+    return {
+        "name": user.name,
+        "email": user.email,
+        "phone": user.phone,
+        "roll_number": s.roll_number,
+        "hostel_member_id": s.hostel_member_id,
+        "personal_email": s.personal_email,
+        "date_of_birth": str(s.date_of_birth) if s.date_of_birth else None,
+        "academic_year": s.academic_year,
+        "department": s.department,
+        "branch": s.branch,
+        "section": s.section,
+        "parent_name": s.parent_name,
+        "parent_phone": s.parent_phone,
+    }
+
+
+@router.patch("/me/profile")
+def update_own_profile(
+    body: dict,
+    request: Request,
+    user: User = Depends(require_roles("student")),
+    db: Session = Depends(get_db),
+):
+    allowed_fields = {
+        "hostel_member_id",
+        "phone",
+        "personal_email",
+        "date_of_birth",
+        "academic_year",
+        "department",
+        "branch",
+        "section",
+        "parent_name",
+        "parent_phone",
+    }
+    extra = set(body.keys()) - allowed_fields
+    if extra:
+        raise err(422, "FORBIDDEN_FIELDS", "Cannot update restricted fields.")
+    locked = lock_user(db, user.id)
+    if locked is None or locked.status != "active":
+        raise err(401, "USER_DISABLED", "Account is not active.")
+    s = db.get(Student, user.id)
+    if s is None or s.left_on is not None:
+        raise err(403, "INACTIVE_STUDENT", "Active student record required.")
+
+    def _clean(val, limit):
+        if val is None:
+            return None
+        text_val = str(val).strip()
+        if not text_val:
+            return None
+        if len(text_val) > limit or not text_val.isprintable():
+            raise err(400, "INVALID_FIELD", "Invalid profile value.")
+        return text_val
+
+    if "hostel_member_id" in body:
+        hid = _clean(body["hostel_member_id"], 30)
+        if hid:
+            hid = hid.upper()
+            clash = db.scalar(
+                select(Student.user_id).where(
+                    func.upper(Student.hostel_member_id) == hid,
+                    Student.user_id != user.id,
+                )
+            )
+            if clash:
+                raise err(409, "HOSTEL_ID_EXISTS", "This Hostel ID is already registered.")
+        s.hostel_member_id = hid
+    if "phone" in body:
+        user.phone = _clean(body["phone"], 20)
+    if "personal_email" in body:
+        pe = _clean(body["personal_email"], 254)
+        if pe and ("@" not in pe or "." not in pe.split("@")[-1]):
+            raise err(400, "INVALID_EMAIL", "Enter a valid personal email address.")
+        s.personal_email = pe.lower() if pe else None
+    if "date_of_birth" in body:
+        raw_dob = _clean(body["date_of_birth"], 10)
+        try:
+            s.date_of_birth = date.fromisoformat(raw_dob) if raw_dob else None
+        except ValueError:
+            raise err(400, "INVALID_DOB", "Use YYYY-MM-DD for date of birth.") from None
+    if "academic_year" in body:
+        s.academic_year = _clean(body["academic_year"], 20)
+    if "department" in body:
+        s.department = _clean(body["department"], 80)
+    if "branch" in body:
+        s.branch = _clean(body["branch"], 80)
+    if "section" in body:
+        s.section = _clean(body["section"], 20)
+    if "parent_name" in body:
+        s.parent_name = _clean(body["parent_name"], 120)
+    if "parent_phone" in body:
+        s.parent_phone = _clean(body["parent_phone"], 20)
+
+    audit(
+        db,
+        request,
+        user,
+        "student.profile_completed",
+        "student",
+        user.id,
+        after={"fields": sorted(body.keys()), "hostel_member_id": s.hostel_member_id},
+    )
+    db.commit()
+    return {
+        "name": user.name,
+        "email": user.email,
+        "phone": user.phone,
+        "roll_number": s.roll_number,
+        "hostel_member_id": s.hostel_member_id,
+        "personal_email": s.personal_email,
+        "date_of_birth": str(s.date_of_birth) if s.date_of_birth else None,
+        "academic_year": s.academic_year,
+        "department": s.department,
+        "branch": s.branch,
+        "section": s.section,
+        "parent_name": s.parent_name,
+        "parent_phone": s.parent_phone,
+    }
+
+
 @router.get("/{student_id}", response_model=StudentOut)
 def get_student(
     student_id: uuid.UUID, user: User = Depends(require_roles(*STAFF_ROLES)), db: Session = Depends(get_db)
