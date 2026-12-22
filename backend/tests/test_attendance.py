@@ -85,7 +85,7 @@ def test_transfer_after_signed_fix(client, admin, world):
     )
 
 
-def open_for_student(client, admin, world):
+def open_for_student(client, admin, world, second=False):
     hid = world["a"]["id"]
     bid = client.post(
         f"/api/v1/hostels/{hid}/blocks", headers=admin, json={"code": "A", "name": "River"}
@@ -105,6 +105,22 @@ def open_for_student(client, admin, world):
     assert (
         client.post(rooms + "/assign/" + world["student"]["id"], headers=admin, json=MOVE).status_code == 200
     )
+    if second:
+        other = client.post(
+            "/api/v1/students",
+            headers=admin,
+            json=dict(
+                name="Second Student",
+                roll_number="21CS002",
+                email="second@test.edu",
+                hostel_id=hid,
+                block="A",
+                room="101",
+                bed=2,
+                date_of_birth="2004-01-01",
+            ),
+        ).json()
+        assert other["bed"] == 2
     stamp = roll_calls.now().astimezone(roll_calls.IST)
     call = client.post(
         "/api/v1/roll-calls",
@@ -166,6 +182,16 @@ def test_signed_evidence(client, admin, world, monkeypatch):
     assert client.get(path + "pending", headers=auth).status_code == 403
     assert client.get(path + "pending", headers=world["wa"]).json()[0]["nonce"] == fix["nonce"]
 
+    view = client.get(path + "rooms", headers=admin).json()["rooms"][0]
+    assert view["beds"][0]["nonce"] == fix["nonce"]
+    manual = dict(
+        checked_in_person=True,
+        room_id=view["id"],
+        status="present",
+        targets=[dict(student_id=world["student"]["id"], revision=0)],
+    )
+    assert client.post(path + "manual", headers=admin, json=manual).status_code == 409
+
     def confirm(h):
         return client.post(
             path + "confirm", headers=h, json={"nonce": fix["nonce"], "checked_in_person": True}
@@ -220,3 +246,67 @@ def test_pending_reconciliation(client, admin, world):
     assert client.post(url, headers=world["wa"], json=body).status_code == 200
     body.update(status="leave", revision=1, reason="Approved leave")
     assert client.post(url, headers=admin, json=body).json() == {"status": "leave", "revision": 2}
+
+
+def test_room_round(client, admin, world):
+    from .test_staff_scope import login
+
+    chief = login(client, admin, "chief-round", "chief_warden", categories=["boys"])
+    call = open_for_student(client, admin, world)
+    base = "/api/v1/attendance/"
+    path = base + call + "/"
+    w = world["wa"]
+    assert client.get(base + "rounds", headers=w).json()[0]["id"] == call
+    assert client.get(path + "rooms", headers=world["wb"]).status_code == 404
+    room = client.get(path + "rooms", headers=chief).json()["rooms"][0]
+    assert room["capacity"] == 2 and room["beds"][0]["status"] == "pending"
+    assert client.post(path + "finalize", headers=w).status_code == 409
+    target = dict(student_id=world["student"]["id"], revision=0)
+    body = dict(room_id=room["id"], targets=[target], checked_in_person=True, status="absent")
+
+    def save(h):
+        return client.post(path + "manual", headers=h, json=body)
+
+    assert save(chief).status_code == 403
+    assert save(world["wb"]).status_code == 404
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(r.status_code for r in pool.map(save, [w, admin])) == [200, 409]
+    assert client.get(path + "rooms", headers=w).json()["totals"]["absent"] == 1
+    target["revision"] = 1
+    body["status"] = "present"
+    assert save(w).status_code == 422
+    body["reason"] = "Returned to room"
+    assert save(w).status_code == 200
+    assert client.post(path + "finalize", headers=w).status_code == 200
+    assert save(w).status_code == 409
+    assert client.get(path + "roster", headers=w).json()["finalized"]
+    decision = dict(revision=2, status="late", reason="Reviewed arrival")
+    url = path + "roster/" + target["student_id"]
+    assert client.post(url, headers=w, json=decision).status_code == 403
+    assert client.post(url, headers=admin, json=decision).status_code == 200
+
+
+def test_room_bulk(client, admin, world):
+    call = open_for_student(client, admin, world, second=True)
+    path = f"/api/v1/attendance/{call}/"
+    w = world["wa"]
+    room = client.get(path + "rooms", headers=w).json()["rooms"][0]
+    targets = [dict(student_id=b["student_id"], revision=0) for b in room["beds"]]
+    assert len(targets) == 2
+    body = dict(targets=targets, room_id=room["id"], status="present", checked_in_person=True)
+
+    def save(**changes):
+        return client.post(path + "manual", headers=w, json={**body, **changes})
+
+    assert save(status="absent").status_code == 422
+    assert save(checked_in_person=False).status_code == 422
+    assert save(targets=targets * 2).status_code == 422
+    assert save().json() == {"saved": 2}
+    assert save().status_code == 409
+    view = client.get(path + "rooms", headers=w).json()
+    assert view["totals"]["present"] == 2 and view["totals"]["pending"] == 0
+    assert all(b["source"] == "Staff" for b in view["rooms"][0]["beds"])
+    phone = Phone("manual-check")
+    auth = {"Authorization": "Bearer " + student_login(client, "21CS001", phone).json()["access_token"]}
+    assert client.post(path + "challenge", headers=auth).status_code == 409
+    assert client.get("/api/v1/attendance/current", headers=auth).json()["attendance"] == "present"

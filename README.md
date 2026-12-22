@@ -274,5 +274,6 @@ All paths start with `/api/v1`. Full details at `/docs`.
 | 2B. Hostel hierarchy | Categories, blocks, floors, occupancy and staff access, placements and block location rules and dashboards through 2B.7 | Review campus inventory, staff scope and block-specific rules before rollout |
 | 3. Identity | [Consent, in-person review, appeals, local face pilot](PHASE3.md) | Face collection disabled pending approval, independent liveness evaluation and field validation |
 | 4. Roll calls and marking | Schedules, marking flow, Play Integrity / App Attest, hardware key | Google Play Console and Apple Developer accounts |
-| 5. Reports | Dashboard, PDF and Excel exports, absentee email | Report formats you want to match |
+| 5A. Attendance reports | Operations → Reports, daily attendance, absence review, Excel and browser print to PDF | Confirm how late arrivals and leave affect the rate |
+| 5B. Absentee email | [Super Admin recipient choices, delayed notices and delivery history](DEPLOYMENT.md#phase-5b-manual-rollout) | Verify authorized contacts, approve groups and test delivery before enabling |
 | 6. Notifications and student view | Push, calendar, monthly summary, Telugu and Hindi text | Firebase project |

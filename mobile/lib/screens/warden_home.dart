@@ -7,8 +7,9 @@ import '../api.dart';
 import '../session.dart';
 import '../strings.dart';
 import 'survey_screen.dart';
+import 'room_rounds.dart';
 
-/// Phase 1 warden home: student list with search, and phone-change requests.
+/// Staff workspace.
 class WardenHome extends ConsumerStatefulWidget {
   const WardenHome({super.key});
 
@@ -154,7 +155,11 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
     final canDecide = session.role == 'warden' || session.role == 'super_admin';
     return Scaffold(
       appBar: AppBar(
-        title: Text(_tab == 0 ? '${t('students')} ($_total)' : t('requests')),
+        title: Text(_tab == 2
+            ? 'Attendance'
+            : _tab == 0
+                ? '${t('students')} ($_total)'
+                : t('requests')),
         actions: [
           if (session.role == 'super_admin' ||
               (session.role == 'warden' && _whole))
@@ -164,27 +169,34 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
               onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const SurveyScreen())),
             ),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          if (_tab != 2)
+            IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
           IconButton(
               icon: const Icon(Icons.logout),
               tooltip: t('signOut'),
               onPressed: session.logout),
         ],
       ),
-      body: Column(
-        children: [
-          if (_loading) const LinearProgressIndicator(),
-          if (_notice != null)
-            Padding(padding: const EdgeInsets.all(12), child: Text(_notice!)),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(_error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      body: _tab == 2
+          ? RoomRounds(api: session.api, write: canDecide)
+          : Column(
+              children: [
+                if (_loading) const LinearProgressIndicator(),
+                if (_notice != null)
+                  Padding(
+                      padding: const EdgeInsets.all(12), child: Text(_notice!)),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(_error!,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  ),
+                Expanded(
+                    child:
+                        _tab == 0 ? _studentList() : _requestList(canDecide)),
+              ],
             ),
-          Expanded(child: _tab == 0 ? _studentList() : _requestList(canDecide)),
-        ],
-      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
@@ -199,6 +211,8 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
             ),
             label: t('requests'),
           ),
+          const NavigationDestination(
+              icon: Icon(Icons.fact_check_outlined), label: 'Attendance'),
         ],
       ),
     );

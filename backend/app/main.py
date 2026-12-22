@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
@@ -7,10 +8,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from .absence import run
 from .config import settings
 from .db import engine
 from .readiness import check_cloud_grants, check_hosted_url, database_ready
 from .routers import (
+    absence_mail,
     administration,
     attendance,
     audit_log,
@@ -20,6 +23,7 @@ from .routers import (
     devices,
     hostels,
     location,
+    reports,
     roll_calls,
     rooms,
     staff,
@@ -68,7 +72,16 @@ async def lifespan(app):
             )
             if unsafe:
                 raise RuntimeError("Use a restricted application database login with runtime-grants.sql")
-    yield
+    if settings.environment == "production" and not settings.dev_mode and settings.mail_provider != "disabled":
+        stop = asyncio.Event()
+        task = asyncio.create_task(run(stop))
+        try:
+            yield
+        finally:
+            stop.set()
+            await task
+    else:
+        yield
 
 
 app = FastAPI(
@@ -135,8 +148,10 @@ app.add_middleware(
 
 api = APIRouter(prefix="/api/v1")
 for module in (
+    absence_mail,
     administration,
     attendance,
+    reports,
     auth,
     roll_calls,
     biometrics,

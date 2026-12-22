@@ -248,7 +248,9 @@ class _RollCheckState extends State<_RollCheck> {
         case 'verified':
           result = call['attendance'] == 'present'
               ? 'Attendance recorded · Present'
-              : 'ID checked. Ask your warden to review this entry.';
+              : call['attendance'] == 'absent'
+                  ? 'Attendance recorded · Absent. Contact your warden if this is incorrect.'
+                  : 'ID checked. Ask your warden to review this entry.';
         case 'awaiting_identity':
           result = 'Show your student ID to your warden now.';
         default:

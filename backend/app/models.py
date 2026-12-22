@@ -533,3 +533,37 @@ class FaceChallenge(Base):
     purpose: Mapped[str] = mapped_column(String(8))
     poses: Mapped[str] = mapped_column(String(40))
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AbsencePolicy(Base):
+    __tablename__ = "absence_policies"
+    revision: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    recipients: Mapped[list] = mapped_column(JSONB)
+    delay: Mapped[int]
+    changed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Guardian(Base):
+    __tablename__ = "absence_guardians"
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id"), primary_key=True)
+    email: Mapped[str | None] = mapped_column(String(254))
+    revision: Mapped[int]
+
+
+class AbsenceMail(Base):
+    __tablename__ = "absence_mail"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    call_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("roll_calls.id"))
+    recipient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(16))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    policy: Mapped[int] = mapped_column(ForeignKey("absence_policies.revision"))
+    due: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
+    state: Mapped[str] = mapped_column(String(16))
+    attempts: Mapped[int] = mapped_column(default=0)
+    __table_args__ = (
+        UniqueConstraint("call_id","recipient_id","kind",name="uq_absence_recipient"),
+        Index("ix_absence_due","state","due"),
+    )

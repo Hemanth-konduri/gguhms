@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { RoomRounds } from "./RoomRounds";
 import { Block, post } from "./api";
 import { indiaTime } from "./Coverage";
 import { Empty, Modal, Title, useData, useDesk, message } from "./ui";
@@ -27,14 +28,16 @@ type Entry = {
 const decisions = ["present", "late", "leave", "absent"];
 
 function Roster({ call, range }: { call: string; range: string }) {
-  const { write } = useDesk();
+  const { write, admin } = useDesk();
   const [revision, refresh] = useState(0);
   const [query, search] = useState("");
   const [editing, edit] = useState<Entry | null>(null);
   const path = "/attendance/" + call + "/roster";
-  const { data, error } = useData<{ closed: boolean; items: Entry[] }>(
-    path + "?refresh=" + revision,
-  );
+  const { data, error } = useData<{
+    closed: boolean;
+    finalized: boolean;
+    items: Entry[];
+  }>(path + "?refresh=" + revision);
   const reload = () => {
     edit(null);
     refresh((n) => n + 1);
@@ -121,11 +124,14 @@ function Roster({ call, range }: { call: string; range: string }) {
                     {item.reason && " · " + item.reason}
                   </small>
                 </div>
-                {write && data.closed && item.student_id && (
-                  <button type="button" onClick={() => edit(item)}>
-                    {item.revision ? "Correct" : "Record"}
-                  </button>
-                )}
+                {write &&
+                  data.closed &&
+                  (!data.finalized || admin) &&
+                  item.student_id && (
+                    <button type="button" onClick={() => edit(item)}>
+                      {item.revision ? "Correct" : "Record"}
+                    </button>
+                  )}
               </div>
             ))}
         </>
@@ -237,6 +243,16 @@ function ScheduleList({
                   ` · ${call.residents} residents at opening · ${call.confirmed_beds} confirmed beds`}
               </small>
             </div>
+            {call.opened_at && (
+              <button
+                className="primary"
+                onClick={() =>
+                  open(<RoomRounds call={call.id} range={range} />)
+                }
+              >
+                Room rounds
+              </button>
+            )}
             {call.opened_at && (
               <button
                 className="link"

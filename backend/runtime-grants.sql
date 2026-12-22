@@ -29,6 +29,17 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON location_challenges TO hostel_runtime;
 -- A Phase 2B database can be provisioned before the consent migration.
 DO $$
 BEGIN
+    IF to_regclass('public.absence_mail') IS NOT NULL THEN
+        GRANT SELECT, INSERT ON public.absence_policies TO hostel_runtime;
+        GRANT SELECT, INSERT, UPDATE (email, revision) ON public.absence_guardians TO hostel_runtime;
+        GRANT SELECT, INSERT, UPDATE (due, updated, state, attempts) ON public.absence_mail TO hostel_runtime;
+        DROP POLICY IF EXISTS api_only ON public.absence_policies;
+        DROP POLICY IF EXISTS api_only ON public.absence_guardians;
+        DROP POLICY IF EXISTS api_only ON public.absence_mail;
+        CREATE POLICY api_only ON public.absence_policies FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+        CREATE POLICY api_only ON public.absence_guardians FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+        CREATE POLICY api_only ON public.absence_mail FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+    END IF;
     IF to_regclass('public.attendance_records') IS NOT NULL THEN
         GRANT SELECT, INSERT, UPDATE (status, revision, recorded_at, recorded_by, reason)
             ON public.attendance_records TO hostel_runtime;

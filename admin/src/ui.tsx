@@ -28,6 +28,8 @@ export type Page =
   | "Devices"
   | "Identity"
   | "Roll calls"
+  | "Reports"
+  | "Absentee emails"
   | "Phone changes"
   | "Pilot survey"
   | "Location rules"

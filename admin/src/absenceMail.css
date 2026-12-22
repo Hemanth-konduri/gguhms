@@ -1,0 +1,54 @@
+.mailDesk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.mailDesk fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+  margin: 12px 0;
+}
+label.mailChoice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid #e1dfe9;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.mailChoice:has(input:checked) {
+  border-color: #493478;
+  background: #f7f5fc;
+}
+.mailChoice input[type="checkbox"] {
+  width: 19px;
+  height: 19px;
+  min-height: 0;
+  flex: none;
+  accent-color: #a31d46;
+}
+.mailChoice small {
+  display: block;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.mailDesk input[type="number"] {
+  max-width: 185px;
+}
+.mailDesk p,
+.guardianEmail {
+  line-height: 1.5;
+}
+.guardianEmail {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: #f7f7fa;
+  border-radius: 10px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}

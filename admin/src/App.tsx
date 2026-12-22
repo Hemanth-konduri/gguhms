@@ -19,6 +19,8 @@ import {
   Menu,
   X,
   CalendarDays,
+  ChartColumn,
+  Mail,
   ArrowRight,
   ChevronRight,
   Plus,
@@ -54,6 +56,8 @@ import {
 import Students, { StudentForm, ImportForm, Profile } from "./Students";
 import { Identity } from "./Identity";
 import { RollCalls } from "./RollCalls";
+import { AbsenceMail } from "./AbsenceMail";
+import { Reports } from "./Reports";
 import { BadgeCheck } from "lucide-react";
 import { Coverage, indiaTime } from "./Coverage";
 import { CalendarClock } from "lucide-react";
@@ -81,6 +85,8 @@ const icons = {
   Devices: SmartphoneNfc,
   Identity: BadgeCheck,
   "Roll calls": CalendarDays,
+  Reports: ChartColumn,
+  "Absentee emails": Mail,
   "Phone changes": Smartphone,
   "Pilot survey": MapPinned,
   "Location rules": LocateFixed,
@@ -386,7 +392,14 @@ function GlobalSearch({ pages }: { pages: Page[] }) {
   const matchedPages = pages.filter(
     (p) =>
       (admin ||
-        !["Staff", "Coverage", "Devices", "Audit log", "System"].includes(p)) &&
+        ![
+          "Staff",
+          "Coverage",
+          "Devices",
+          "Audit log",
+          "System",
+          "Absentee emails",
+        ].includes(p)) &&
       (!term || p.toLowerCase().includes(term)),
   );
   const matchedHostels = term
@@ -735,6 +748,8 @@ function Dashboard({
     "Rooms & beds": <Rooms key={filter} />,
     Identity: <Identity />,
     "Roll calls": <RollCalls key={revision} />,
+    Reports: <Reports />,
+    "Absentee emails": admin && <AbsenceMail />,
     "Phone changes": <Requests />,
     "Audit log": admin && <Audit key={filter} />,
     "Pilot survey": <Survey key={revision} />,
@@ -790,6 +805,7 @@ function Dashboard({
                         "Devices",
                         "Audit log",
                         "System",
+                        "Absentee emails",
                       ].includes(p),
                   )
                   .map((p) => {

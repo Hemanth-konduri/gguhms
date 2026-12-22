@@ -28,6 +28,7 @@ from ..models import (
     Device,
     DeviceChangeRequest,
     EmailChange,
+    Guardian,
     Hostel,
     PlacementEvent,
     RefreshToken,
@@ -595,6 +596,8 @@ def update_student(
         raise err(403, "EMAIL_VERIFICATION", "Use verified email change.")
     if "name" in changes and not (changes["name"] or "").strip():
         raise err(400, "INVALID_NAME", "Name required.")
+    if any(k in changes and changes[k] != getattr(s, k) for k in ("parent_name", "parent_phone")):
+        clear_guardian(db, s.user_id, request, user)
     before = {}
     for key, value in changes.items():
         target = s.user if key in ("name", "phone") else s
@@ -612,6 +615,22 @@ def update_student(
     )
     db.commit()
     return _out(db, s)
+
+
+def clear_guardian(db, student_id, request, actor):
+    contact = db.get(Guardian, student_id, with_for_update=True)
+    if contact and contact.email:
+        contact.email = None
+        contact.revision += 1
+        audit(
+            db,
+            request,
+            actor,
+            "absence.guardian",
+            "student",
+            student_id,
+            after={"authorized": False, "revision": contact.revision},
+        )
 
 
 def _revoke_device_and_sessions(db: Session, student_id: uuid.UUID) -> None:
@@ -670,6 +689,7 @@ def exit_student(
         before = housing.position(db, s)
         housing.release(db, s)
         clear_identity(db, s, leaving=True)
+        clear_guardian(db, s.user_id, request, user)
         s.left_on = date.today()
         _revoke_device_and_sessions(db, s.user_id)
         audit(

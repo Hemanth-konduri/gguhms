@@ -1,5 +1,41 @@
 # Hostel attendance readiness
 
+## Phase 5B configurable absentee email
+
+Local verification passed for the 134-test backend suite and a separate 70-test run covering the final contact revocation and transport changes. One Flutter-to-API integration test, eight Flutter tests, three admin session tests, the portal build and focused lint passed. The migration round trip, metadata check, SQL Editor upgrade from 0016 and encrypted synthetic restore at 0017 passed on isolated PostgreSQL. Mail tests used simulated delivery, including concurrent workers, correction handling and uncertain provider responses.
+
+**Local implementation.** The current API requires schema 0017. Follow the [backup and rollout instructions](DEPLOYMENT.md#phase-5b-manual-rollout) before a persistent upgrade. No real mail was sent during verification. Live provider, browser, hosted scheduling and campus acceptance remain open.
+
+Only a Super Admin can open **Operations → Absentee emails**, change the university-wide groups and delay, see delivery history or manage guardian addresses. All groups start off. Choose any combination of absent students, authorized guardians, assigned wardens including current coverage, category Chief Wardens and Super Admins. The default delay is 30 minutes after finalization, configurable from 0 through 1,440 minutes. Guardian authorization is a staff confirmation requiring an independent check. It does not verify ownership of the mailbox electronically.
+
+Finalization queues notices in the attendance transaction. The worker rechecks eligibility before submission. History distinguishes accepted, skipped, cancelled, rejected and unknown outcomes. No automatic resend follows an ambiguous submission. Review corrections to already submitted mail manually. New absences added after finalization do not trigger retroactive delivery. The queue runs while the production API is awake and configured for email.
+
+## Phase 5A attendance reports
+
+Local checks passed for 130 backend tests, one mobile API integration test, three admin session tests, the admin production build, migration round trip, metadata check, focused lint and formatting. The focused report tests also passed with additional block-only access and Excel literal text checks.
+
+The web portal includes **Operations → Reports** for Super Admins, Chief Wardens and wardens. The API applies current hostel and block assignments. The dashboard opens on the last seven calendar days in India and finalized calls only. Choose **Include provisional** to include unfinished rounds. Reports cover up to 93 consecutive days and 5,000 calls, grouped by scheduled start in IST. The existing 0016 schema is sufficient.
+
+Each opening roster member contributes one entry per call, using the latest recorded decision. The proposed rate is (present + late) divided by (present + late + absent). Leave and pending entries are excluded. A zero denominator displays N/A. Confirm this rule with the university before official reporting.
+
+Select an absent count for the current roster list. Existing roster permissions and former-resident masking apply. The summary and Excel export omit student identifiers and reasons. Excel requests recheck access and generate a fresh report with an audit event. Refresh the dashboard after corrections to compare it with a new download. **Print / Save PDF** uses the browser print dialog and the displayed snapshot. There is no server-generated PDF or automatic email.
+
+Before release, check the portal with scoped staff accounts and synthetic data. Verify the date bounds, a provisional call, a corrected decision, multiple pages in print preview and the downloaded workbook. Browser and hosted acceptance remain open. Phase 5B will address absentee email after recipient and delivery rules are agreed.
+
+## Phase 4F room rounds
+
+Android debug pilot APK built and verified with apksigner v2. SHA-256 `f13b656475ac08a27c88b3c82d83d0d943926efbee01b02168a5fc8b6f4a19ea`.
+
+**Local pilot implementation.** Uses the existing 0016 schema. Deploy the matching API and portal together before installing the matching mobile pilot. Keep the paper register authoritative. No cloud migration is needed for this change on 0016.
+
+1. In the staff portal, choose Operations → Roll calls, select the hostel and block, then open a scheduled call. The roster freezes at opening. Check bed assignments beforehand.
+2. Choose Room rounds on the web or Attendance → open block on mobile. Search by room, student or roll number, or choose a floor and filter to pending rooms. Bed positions are schematic. A slot without a roster entry does not prove physical vacancy.
+3. Green means present, red absent, grey pending and amber Check ID requires in-person confirmation. Check later leaves the bed pending. Tap a pending bed to record an in-person decision. Room bulk marking lists only pending students without active ID checks. Review all names before confirming. Chief Wardens have read-only access.
+4. Both clients refresh every 15 seconds while active. Refresh immediately if another warden is working. After a network error, reload before retrying. No offline writes. To reverse a mistake, select the marked bed and give a correction reason. A correction preserves the earlier audit trail.
+5. Closing stops live marking. Reconcile missing, transferred or unplaced students from the closed web roster. Finalizing requires a decision for every opening member and ends the call. Only Super Admins may change finalized records. Preserve the immutable attendance.finalized audit event during retention or recovery. All API instances must enforce this rule.
+
+Local checks passed for 127 backend tests, then all five attendance tests including an additional two-bed bulk case. The mobile API acceptance test, eight Flutter tests, Flutter analysis, three admin session tests, admin production build, focused Python lint and isolated migration round trip passed. Browser, real phone, cross-device and hosted acceptance remain open. Test two wardens on the same room, a student awaiting ID, a stale bed assignment, loss of connectivity, finalization and the student receipt against the paper register using synthetic accounts.
+
 ## Phase 4E supervised pilot
 
 **Local verification passed. Cloud rollout and campus acceptance are pending.** Use test accounts and keep the paper register authoritative. Live face collection remains disabled. Recovery of the actual cloud snapshot and university-wide production approval remain open.

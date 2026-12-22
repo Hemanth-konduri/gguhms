@@ -1,3 +1,4 @@
+import { GuardianContact } from "./AbsenceMail";
 import { RoomFields, Assignment } from "./Rooms";
 import { useEffect, useState } from "react";
 import {
@@ -482,6 +483,7 @@ export function Profile({ id, deviceId }: { id: string; deviceId?: string }) {
             </section>
             <section>
               <h3>Contact &amp; family</h3>
+              {admin && <GuardianContact key={id} id={id} />}
               <dl>
                 {Object.entries({
                   Email: s.email,
