@@ -28,6 +28,27 @@ def test_tls_policy():
             check_hosted_url(bad)
 
 
+def test_api_authentication_inventory():
+    from app.main import app
+
+    public = {
+        ("get", "/health"),
+        ("get", "/api/v1/sign-in-status"),
+        ("post", "/api/v1/auth/otp/request"),
+        ("post", "/api/v1/auth/otp/verify"),
+        ("post", "/api/v1/auth/refresh"),
+        ("post", "/api/v1/auth/logout"),
+    }
+    paths = app.openapi()["paths"]
+    unguarded = {
+        (method, path)
+        for path, methods in paths.items()
+        for method, operation in methods.items()
+        if operation.get("security") != [{"HTTPBearer": []}]
+    }
+    assert unguarded == public
+
+
 def test_probe(client):
     assert client.get("/health").json() == {"status": "ok"}
     for result in (False, SQLAlchemyError("private failure")):

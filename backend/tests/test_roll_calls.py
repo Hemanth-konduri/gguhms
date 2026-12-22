@@ -20,6 +20,8 @@ def test_lifecycle(client, admin, world, monkeypatch):
     monkeypatch.setattr(roll_calls, "now", lambda: clock)
     path = "/api/v1/roll-calls"
     body = {"day": "2029-01-01", "start": "20:01", "minutes": 20, "block_id": block["id"]}
+    for invalid_day in ("0001-01-01", "9999-01-01"):
+        assert client.post(path, headers=admin, json={**body, "day": invalid_day}).status_code == 422
     chief = login(client, admin, "chief-roll", "chief_warden", categories=["boys"])
     assert client.post(path, headers=chief, json=body).status_code == 403
     assert client.post(path, headers=world["wb"], json=body).status_code == 404

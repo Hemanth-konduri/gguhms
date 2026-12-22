@@ -14,6 +14,28 @@ from .test_attendance import open_for_student
 URL = "/api/v1/student-calendar"
 
 
+def test_revoked_during_correction(client, admin, world, monkeypatch):
+    from app.models import RefreshToken
+    from app.routers import student_calendar
+
+    call = open_for_student(client, admin, world)
+    student, _ = login(client)
+    finish(client, admin, call)
+    original = student_calendar.lock_user
+
+    def revoke(db, uid):
+        with SessionLocal.begin() as other:
+            other.get(RefreshToken, db.info["auth_session"]).revoked_at = now()
+        return original(db, uid)
+
+    monkeypatch.setattr(student_calendar, "lock_user", revoke)
+    response = client.post(
+        URL + "/requests/" + call, headers=student, json=dict(revision=1, reason="Check register")
+    )
+    assert response.status_code == 401
+    assert client.get(URL + "/requests", headers=admin).json() == []
+
+
 def login(client, roll="21CS001"):
     pair = student_login(client, roll, Phone(roll)).json()
     return {"Authorization": "Bearer " + pair["access_token"]}, pair["refresh_token"]

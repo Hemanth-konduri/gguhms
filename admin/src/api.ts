@@ -58,12 +58,25 @@ export type SecuritySummary = {
   active_rate_limits: number; top_actions_7d: { action: string; count: number }[];
 };
 
-if (import.meta.env.PROD && new URL(BASE, location.href).protocol !== "https:" &&
-    !["localhost","127.0.0.1"].includes(location.hostname)) throw new Error("Configure an HTTPS API");
+if (import.meta.env.PROD) {
+  const url = new URL(BASE, location.href);
+  const local = ["localhost","127.0.0.1"].includes(url.hostname) && url.hostname === location.hostname;
+  if ((url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
+      url.username || url.password || url.search || url.hash) throw new Error("Configure an HTTPS API");
+}
 let session: Session | null = null;
 try { sessionStorage.removeItem("hostel-admin-session"); } catch { /* storage disabled */ }
 export const getSession = () => session;
-export function setSession(value: Session | null) { session = value; }
+let generation = 0;
+export function setSession(value: Session | null) {
+  generation++;
+  session = value;
+}
+
+function checkSession(expected: number) {
+  if (generation !== expected)
+    throw new ApiError(401, "SESSION_CHANGED", "The signed-in account changed. Please retry.");
+}
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -76,18 +89,21 @@ async function raw(path: string, init: RequestInit = {}): Promise<Response> {
   headers.set("X-Hostel-Client", "admin");
   if (session) headers.set("Authorization", "Bearer " + session.access_token);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
-  return fetch(BASE + path, { ...init, headers, credentials: "include" });
+  return fetch(BASE + path, { ...init, headers, credentials: "include", redirect: "error",
+    cache: "no-store", referrerPolicy: "no-referrer" });
 }
 
 let renewing: Promise<boolean> | null = null;
 export function renew(): Promise<boolean> {
   if (!renewing) {
     const prior = session;
+    const expected = generation;
     renewing = raw("/auth/refresh", { method: "POST", body: "{}" }).then(async r => {
       if (!r.ok) return false;
       const next = await r.json();
-      if (session !== prior || (prior && prior.user_id !== next.user_id)) return false;
-      setSession(next);
+      if (generation !== expected || session !== prior ||
+          (prior && (prior.user_id !== next.user_id || prior.role !== next.role))) return false;
+      session = next;
       return true;
     }).finally(() => { renewing = null; });
   }
@@ -95,26 +111,35 @@ export function renew(): Promise<boolean> {
 }
 
 export async function signOut() {
+  const expected = generation;
   if (renewing) await renewing.catch(() => false);
+  checkSession(expected);
   const r = await raw("/auth/logout", {method: "POST", body: "{}"});
+  checkSession(expected);
   if (!r.ok) throw new Error("Sign out failed");
   setSession(null);
 }
 
 async function authorized(path: string, init?: RequestInit) {
+  const expected = generation;
   const prior = session;
   let r = await raw(path, init);
+  checkSession(expected);
   if (r.status === 401 && prior && session && !path.startsWith("/auth/otp")) {
-    if (prior.user_id === session.user_id && (session !== prior || await renew())) r = await raw(path, init);
+    const refreshed = session !== prior || await renew();
+    checkSession(expected);
+    if (refreshed) r = await raw(path, init);
+    checkSession(expected);
     if (r.status === 401) {
       setSession(null);
-      window.location.reload();
+      window.dispatchEvent(new Event("ggu-session-ended"));
     }
   }
   return r;
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const expected = generation;
   const r = await authorized(path, init);
   if (!r.ok) {
     const body = await r.json().catch(() => ({}));
@@ -123,19 +148,24 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (Array.isArray(d) && d[0]) throw new ApiError(r.status, "VALIDATION", `${d[0].loc?.slice(-1)[0]}: ${d[0].msg}`);
     throw new ApiError(r.status, "ERROR", "Request failed (" + r.status + ")");
   }
-  return r.json();
+  const value = await r.json();
+  checkSession(expected);
+  return value;
 }
 
 export const post = <T,>(path: string, body: unknown) => api<T>(path, { method: "POST", body: JSON.stringify(body) });
 export const patch = <T,>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 
 export async function download(path: string, filename: string) {
+  const expected = generation;
   const r = await authorized(path);
   if (!r.ok) {
     const body = await r.json().catch(() => null);
     throw new ApiError(r.status, "ERROR", body?.detail?.message ?? "Download failed");
   }
-  const url = URL.createObjectURL(await r.blob());
+  const blob = await r.blob();
+  checkSession(expected);
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;

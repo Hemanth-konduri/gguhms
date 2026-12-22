@@ -39,8 +39,15 @@ async def headers(request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = (
-        "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'"
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; "
+        "form-action 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com; "
+        "connect-src 'self' https://*.googleapis.com https://*.gstatic.com; worker-src 'self' blob:"
     )
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Strict-Transport-Security"] = "max-age=31536000"
     response.headers["Permissions-Policy"] = "camera=(), microphone=()"

@@ -27,6 +27,8 @@ class Schedule(BaseModel):
 
 
 def window(day, start, minutes):
+    if not 2000 <= day.year <= 9998:
+        raise err(422, "INVALID_WINDOW", "Choose a date supported by the attendance calendar.")
     begins = datetime.fromisoformat(f"{day.isoformat()}T{start}").replace(tzinfo=IST)
     try:
         return begins, begins + timedelta(minutes=minutes)
@@ -47,7 +49,14 @@ def residents_query():
         )
         .join(User, User.id == Student.user_id)
         .outerjoin(Allocation, Allocation.student_id == Student.user_id)
-        .outerjoin(Room, and_(Room.id == Allocation.room_id, Room.block == Student.block))
+        .outerjoin(
+            Room,
+            and_(
+                Room.id == Allocation.room_id,
+                Room.hostel_id == Student.hostel_id,
+                Room.block == Student.block,
+            ),
+        )
         .where(Student.left_on.is_(None), User.status == "active")
         .subquery()
     )

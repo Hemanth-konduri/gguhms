@@ -81,6 +81,9 @@ def current(user: User = Depends(location.student), db: Session = Depends(get_db
         and proof.location_ok
         and proof.session_id == db.info["auth_session"]
         and stamp < proof.consumed_at + REVIEW_TIME
+        and (rule := location.latest(db, user.student.hostel_id, call.block_id))
+        and rule.enabled
+        and rule.version == proof.version
     ):
         state = "awaiting_identity"
     return {"status": state, "call_id": call.id, "ends_at": call.ends_at}
@@ -192,6 +195,9 @@ def pending(call_id: UUID, user: User = Depends(roll_calls.writer), db: Session 
     bid = db.scalar(select(RollCall.block_id).where(RollCall.id == call_id))
     block = roll_calls.assigned_block(db, user, bid)
     open_call(db, call_id, block.id)
+    rule = location.latest(db, block.hostel_id, block.id)
+    if not rule or not rule.enabled:
+        return []
     rows = db.execute(
         select(AttendanceProof.nonce, User.name, Student.roll_number)
         .join(User, User.id == AttendanceProof.student_id)
@@ -215,6 +221,8 @@ def pending(call_id: UUID, user: User = Depends(roll_calls.writer), db: Session 
             RefreshToken.revoked_at.is_(None),
             RefreshToken.expires_at > now(),
             RefreshToken.device_id == Device.id,
+            RefreshToken.user_id == Student.user_id,
+            AttendanceProof.version == rule.version,
             Allocation.assignment_id == RollMember.assignment_id,
             AttendanceProof.call_id == call_id,
             AttendanceProof.location_ok,

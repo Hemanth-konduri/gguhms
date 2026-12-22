@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from . import push
 from .absence import run
+from .cli import run_cleanup
 from .config import settings
 from .db import engine
 from .readiness import check_cloud_grants, check_hosted_url, database_ready
@@ -59,6 +60,24 @@ async def lifespan(app):
                     OR has_column_privilege('identity_reviews','kind','UPDATE')
                     OR has_table_privilege('identity_reviews','DELETE,TRUNCATE')
                     OR has_any_column_privilege('face_templates','UPDATE')
+                    OR has_any_column_privilege('roll_members','UPDATE')
+                    OR has_any_column_privilege('absence_policies','UPDATE')
+                    OR EXISTS (
+                        SELECT FROM (VALUES ('roll_calls'), ('roll_members'), ('attendance_proofs'),
+                          ('attendance_records'), ('attendance_corrections'), ('absence_policies'),
+                          ('absence_mail'), ('absence_guardians')) AS t(tbl)
+                        WHERE has_table_privilege(tbl,'DELETE,TRUNCATE,TRIGGER')
+                           OR NOT has_table_privilege(tbl,'SELECT')
+                           OR NOT has_table_privilege(tbl,'INSERT')
+                    )
+                    OR EXISTS (
+                        SELECT FROM (VALUES ('attendance_records','student_id'), ('attendance_records','call_id'),
+                          ('attendance_corrections','reason'), ('attendance_corrections','revision'),
+                          ('attendance_corrections','student_id'), ('attendance_corrections','call_id'),
+                          ('roll_calls','block_id'), ('roll_calls','starts_at'), ('roll_calls','ends_at'),
+                          ('absence_mail','recipient_id'), ('absence_mail','fingerprint')) AS c(tbl,col)
+                        WHERE has_column_privilege(tbl,col,'UPDATE')
+                    )
                     OR NOT has_table_privilege('audit_log','INSERT')
                     OR NOT has_table_privilege('placement_events','SELECT')
                     OR has_table_privilege('placement_events','DELETE,TRUNCATE')
@@ -78,6 +97,7 @@ async def lifespan(app):
     tasks = []
     if settings.environment == "production" and not settings.dev_mode:
         push.initialize()
+        tasks.append(asyncio.create_task(run_cleanup(stop)))
         if push.enabled():
             tasks.append(asyncio.create_task(push.run(stop)))
         if settings.mail_provider != "disabled":
@@ -111,6 +131,17 @@ async def conflict(request, exc):
 
 @app.middleware("http")
 async def guard(request, call_next):
+    response = await guarded_response(request, call_next)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    if settings.environment == "production":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
+async def guarded_response(request, call_next):
     if settings.environment == "production" and request.url.scheme != "https":
         return JSONResponse({"detail": "HTTPS required"}, status_code=400)
     if settings.mail_provider == "disabled" and request.url.path.startswith("/api/v1/auth/otp/"):
@@ -135,12 +166,7 @@ async def guard(request, call_next):
             or int(size) > limit
         ):
             return JSONResponse({"detail": "Invalid request length"}, status_code=413)
-    response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    if settings.environment == "production":
-        response.headers["Strict-Transport-Security"] = "max-age=31536000"
-    return response
+    return await call_next(request)
 
 
 app.add_middleware(

@@ -11,6 +11,7 @@ If DATABASE_URL is absent, the server loads the admin assets and a setup handler
 Set these values under **Render → ggu-hostels → Environment**.
 
 - Keep APP_ENV=production, DEV_MODE=false and BIOMETRICS_ENABLED=false.
+- **Before deploying Phase 7B**, verify the Docker service's `FORWARDED_ALLOW_IPS`. The command now honors the environment instead of forcing trust in all peers. Use verified ingress proxy IPs or CIDRs. Without an override the pinned Uvicorn trusts loopback only, so TLS termination on a remote proxy can cause HTTP 400. Never enter a database address or a public outbound IP list here. Use wildcard trust only if the service is reachable exclusively through trusted ingress that overwrites forwarded headers. Recheck the boundary before enabling private inbound traffic. Confirm HTTPS health and correct source addresses before reopening access.
 - Set DATABASE_URL to the restricted postgresql+psycopg connection with TLS. Set JWT_SECRET and OTP_SECRET to independent random secrets of at least 48 bytes each. Keep them outside Git.
 - The Render external URL supplies the allowed origin by default. For a custom domain, set CORS_ORIGINS to the precise HTTPS origin.
 - Keep MAIL_PROVIDER=disabled until the database, first administrator and email provider are ready. Use the backend administrator CLI with the hosted database securely configured in a trusted terminal. Do not copy local user or device tables.

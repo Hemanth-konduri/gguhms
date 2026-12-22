@@ -30,6 +30,36 @@ router = APIRouter(prefix="/staff", tags=["staff"])
 
 PERMISSIONS_MATRIX = [
     PermissionRow(
+        area="Identity reviews",
+        super_admin="Review requests and record consent withdrawals",
+        chief_warden="View reviews and consent in assigned categories",
+        warden="Review requests and record withdrawals in assigned areas",
+    ),
+    PermissionRow(
+        area="Roll calls & room rounds",
+        super_admin="Schedule, mark, finalize and correct attendance",
+        chief_warden="Read rosters and rounds in assigned categories",
+        warden="Schedule, mark and finalize in assigned areas. No changes after finalization",
+    ),
+    PermissionRow(
+        area="Attendance reports",
+        super_admin="View and export across all hostels",
+        chief_warden="View and export in assigned categories",
+        warden="View and export in assigned areas",
+    ),
+    PermissionRow(
+        area="Attendance corrections",
+        super_admin="Review student requests and amend finalized records",
+        chief_warden="No access",
+        warden="No access",
+    ),
+    PermissionRow(
+        area="Absentee email settings",
+        super_admin="Configure recipients, guardian contacts and delivery timing",
+        chief_warden="No access",
+        warden="No access",
+    ),
+    PermissionRow(
         area="Temporary coverage",
         super_admin="Schedule, cancel and review coverage",
         chief_warden="No access",

@@ -1,5 +1,7 @@
 package `in`.edu.ggu.hostel_attendance
 
+import android.os.Build
+import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
@@ -14,6 +16,11 @@ import java.security.spec.ECGenParameterSpec
 
 class MainActivity : FlutterActivity() {
     private val alias = "ggu.attendance.p256.v1"
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

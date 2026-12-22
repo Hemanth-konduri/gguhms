@@ -4,6 +4,8 @@ python -m app.cli create-admin --name "Admin" --email admin@university.edu
 """
 
 import argparse
+import asyncio
+import logging
 import sys
 from datetime import timedelta
 from getpass import getpass
@@ -11,8 +13,42 @@ from getpass import getpass
 from sqlalchemy import delete, func, select
 
 from .db import SessionLocal
-from .models import AuditLog, AuthLimit, DeviceChangeRequest, EmailChange, OtpCode, RefreshToken, User, now
+from .models import (
+    AuditLog,
+    AuthLimit,
+    DeviceChangeRequest,
+    EmailChange,
+    FaceChallenge,
+    LocationChallenge,
+    OtpCode,
+    RefreshToken,
+    User,
+    now,
+)
 from .security import hash_password
+
+
+def purge_transient():
+    with SessionLocal.begin() as db:
+        stamp = now()
+        db.execute(delete(EmailChange).where(EmailChange.expires <= stamp))
+        db.execute(delete(OtpCode).where(OtpCode.expires_at <= stamp))
+        db.execute(delete(AuthLimit).where(AuthLimit.started <= stamp - timedelta(minutes=15)))
+        db.execute(delete(RefreshToken).where(RefreshToken.expires_at <= stamp))
+        for challenge in (LocationChallenge, FaceChallenge):
+            db.execute(delete(challenge).where(challenge.issued_at < stamp - timedelta(seconds=90)))
+
+
+async def run_cleanup(stop):
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(purge_transient)
+        except Exception:
+            logging.getLogger(__name__).error("Expired session data cleanup interrupted")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=3600)
+        except asyncio.TimeoutError:
+            pass
 
 
 def main() -> None:
@@ -26,12 +62,9 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.command == "purge-expired":
+        purge_transient()
         with SessionLocal.begin() as db:
             stamp = now()
-            db.execute(delete(EmailChange).where(EmailChange.expires <= stamp))
-            db.execute(delete(OtpCode).where(OtpCode.expires_at <= stamp))
-            db.execute(delete(AuthLimit).where(AuthLimit.started <= stamp - timedelta(minutes=15)))
-            db.execute(delete(RefreshToken).where(RefreshToken.expires_at <= stamp))
             db.execute(
                 delete(DeviceChangeRequest).where(
                     DeviceChangeRequest.created_at <= stamp - timedelta(days=30)

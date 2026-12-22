@@ -106,6 +106,9 @@ def test_staff_management_and_permissions(client, world, admin):
     matrix = client.get(API + "/staff/permissions", headers=admin)
     assert matrix.status_code == 200
     assert any(r["area"] == "Staff & permissions" for r in matrix.json())
+    rows = {r["area"]: r for r in matrix.json()}
+    for area in ("Attendance corrections", "Absentee email settings"):
+        assert rows[area]["warden"] == rows[area]["chief_warden"] == "No access"
 
     # List includes session counts and timestamps
     staff = client.get(API + "/staff", headers=admin).json()
@@ -162,12 +165,18 @@ def test_security_center_and_audit_search(client, world, admin):
     assert csv_res.text.startswith("id,at,action,actor_name,actor_id,entity,entity_id,ip")
 
 
-def test_system_health(client, world, admin):
+def test_system_health(client, world, admin, monkeypatch):
+    from app.routers import administration
+
     assert client.get(API + "/administration/system-health", headers=world["wa"]).status_code == 403
     res = client.get(API + "/administration/system-health", headers=admin)
     assert res.status_code == 200
     body = res.json()
-    assert body["status"] == "ok"
+    assert body["status"] == "warn"  # test environment exposes development OTPs
+    assert body["checks"][1]["status"] == "ok"
+    monkeypatch.setattr(administration, "REVISION", "0019")
+    mismatch = client.get(API + "/administration/system-health", headers=admin).json()
+    assert mismatch["checks"][1]["status"] == "warn"
     assert body["schema_revision"] == "0018" and body["rooms_enabled"]
     assert body["db_latency_ms"] >= 0
     assert isinstance(body["checks"], list) and len(body["checks"]) == 5

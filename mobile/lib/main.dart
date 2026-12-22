@@ -43,6 +43,7 @@ class HostelApp extends ConsumerWidget {
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               title: t('appTitle'),
               debugShowCheckedModeBanner: false,
+              builder: (_, child) => PrivacyCover(child: child!),
               theme: ThemeData(
                   colorScheme:
                       ColorScheme.fromSeed(seedColor: const Color(0xFF432070))
@@ -61,4 +62,51 @@ class HostelApp extends ConsumerWidget {
               home: KeyedSubtree(key: ValueKey(code), child: home),
             ));
   }
+}
+
+/// Keep navigation and form state, but hide the entire navigator including dialogs.
+class PrivacyCover extends StatefulWidget {
+  const PrivacyCover({required this.child, super.key});
+  final Widget child;
+
+  @override
+  State<PrivacyCover> createState() => _PrivacyCoverState();
+}
+
+class _PrivacyCoverState extends State<PrivacyCover>
+    with WidgetsBindingObserver {
+  bool covered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final initial = WidgetsBinding.instance.lifecycleState;
+    covered = initial != null && initial != AppLifecycleState.resumed;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final next = state != AppLifecycleState.resumed;
+    if (next != covered) setState(() => covered = next);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
+        Offstage(offstage: covered, child: widget.child),
+        if (covered)
+          const ColoredBox(
+            color: Colors.white,
+            child: Center(
+              child:
+                  Icon(Icons.lock_outline, color: Color(0xff432070), size: 40),
+            ),
+          ),
+      ]);
 }

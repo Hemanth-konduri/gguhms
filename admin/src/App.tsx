@@ -1,7 +1,7 @@
 import { Rooms } from "./Rooms";
 import { BedDouble } from "lucide-react";
 import { Operations, Devices, SystemPage } from "./Administration";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -939,13 +939,37 @@ function Dashboard({
   );
 }
 export default function App() {
+  const sessionChannel = useRef<BroadcastChannel | null>(null);
   const [session, set] = useState<Session | null>(),
     [changed, setChanged] = useState(false);
   useEffect(() => {
+    // A shared refresh cookie can change in another tab. Never send credentials over this channel.
+    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("ggu-session");
+    sessionChannel.current = channel;
+    const clear = () => {
+      setSession(null);
+      setChanged(false);
+      set(null);
+    };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) clear();
+    };
+    if (channel) channel.onmessage = clear;
+    window.addEventListener("ggu-session-ended", clear);
+    window.addEventListener("pageshow", restored);
     renew()
       .catch(() => false)
       .finally(() => set(getSession()));
+    return () => {
+      channel?.close();
+      sessionChannel.current = null;
+      window.removeEventListener("ggu-session-ended", clear);
+      window.removeEventListener("pageshow", restored);
+    };
   }, []);
+  function notifyTabs() {
+    sessionChannel.current?.postMessage("changed");
+  }
   if (session === undefined)
     return <div className="empty">Checking session…</div>;
   if (!session)
@@ -955,6 +979,7 @@ export default function App() {
         login={(s) => {
           setSession(s);
           set(s);
+          notifyTabs();
         }}
       />
     );
@@ -965,6 +990,7 @@ export default function App() {
         setSession(null);
         set(null);
         setChanged(changed);
+        notifyTabs();
       }}
     />
   );

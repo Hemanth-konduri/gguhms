@@ -33,6 +33,33 @@ def err(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
+def lock_session(db: Session) -> None:
+    """Read fresh state after waits and serialize the write with logout."""
+    uid, role, did = db.info["auth_actor"]
+    expiry = db.scalar(
+        select(RefreshToken.expires_at)
+        .join(User, User.id == RefreshToken.user_id)
+        .where(
+            RefreshToken.id == db.info["auth_session"],
+            RefreshToken.user_id == uid,
+            RefreshToken.device_id == did,
+            RefreshToken.revoked_at.is_(None),
+            User.status == "active",
+            User.role == role,
+        )
+        .with_for_update(read=True, of=RefreshToken)
+    )
+    if not expiry or expiry <= now():
+        raise err(401, "SESSION_ENDED", "Sign in again.")
+
+
+def _check_write(db: Session) -> None:
+    if db.in_nested_transaction():
+        return
+    if db.info.get("ending_session") is not db.get_transaction():
+        lock_session(db)
+
+
 def current_user(
     creds: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
@@ -55,7 +82,7 @@ def current_user(
     ):
         raise err(401, "SESSION_ENDED", "Please sign in again.")
     user = db.get(User, uid)
-    if user is None or user.status != "active":
+    if user is None or user.status != "active" or user.role != claims["role"]:
         raise err(401, "USER_DISABLED", "This account is not active.")
     if user.role == "student":
         # A student's token is only valid while the device it was issued to is still bound.
@@ -64,7 +91,10 @@ def current_user(
             raise err(401, "DEVICE_NOT_BOUND", "This phone is no longer linked to your account.")
         if user.student is None or user.student.left_on is not None:
             raise err(401, "USER_DISABLED", "This account is not active.")
-    db.info["auth_session"] = sid
+    if "auth_session" not in db.info:
+        db.info["auth_session"] = sid
+        db.info["auth_actor"] = (uid, user.role, did)
+        event.listen(db, "before_commit", _check_write)
     return user
 
 
@@ -208,9 +238,39 @@ def audit(
             "smtp_password",
             "ciphertext",
             "frames",
+            "old_code",
+            "new_code",
+            "old_hash",
+            "new_hash",
+            "dev_otp",
+            "cookie",
+            "set_cookie",
+            "token",
+            "secret",
+            "jwt_secret",
+            "otp_secret",
+            "push_key",
+            "private_key",
+            "public_key",
+            "signature",
+            "device_uid",
+            "decision_note",
+            "guardian_email",
+            "bssid",
+            "bssids",
+            "polygon",
+            "latitude",
+            "longitude",
+            "lat_e7",
+            "lng_e7",
+            "roll_number",
+            "model",
         }
         if isinstance(data, dict):
-            return {k: ("[redacted]" if str(k).casefold() in private else redact(v)) for k, v in data.items()}
+            return {
+                k: "[redacted]" if str(k).strip().casefold().replace("-", "_") in private else redact(v)
+                for k, v in data.items()
+            }
         if isinstance(data, (list, tuple)):
             return [redact(item) for item in data]
         return data

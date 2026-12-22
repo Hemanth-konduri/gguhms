@@ -92,7 +92,9 @@ class Settings:
                 if (
                     not parsed.hostname
                     or "*" in origin
-                    or parsed.username
+                    or parsed.username is not None
+                    or "\\" in origin
+                    or any(char.isspace() or not char.isprintable() for char in origin)
                     or origin != "https://" + parsed.netloc
                 ):
                     raise RuntimeError("Use exact HTTPS origins only")

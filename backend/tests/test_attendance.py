@@ -192,6 +192,23 @@ def test_signed_evidence(client, admin, world, monkeypatch):
     )
     assert client.post(path + "manual", headers=admin, json=manual).status_code == 409
 
+    # Replacing the location policy invalidates outstanding checks on both screens.
+    hid = world["a"]["id"]
+    bid = client.get(f"/api/v1/hostels/{hid}/blocks", headers=admin).json()[0]["id"]
+    assert (
+        client.post(
+            f"/api/v1/location/rules/{hid}?block_id={bid}",
+            headers=admin,
+            json={**policy(), "expected_version": 1},
+        ).status_code
+        == 201
+    )
+    assert client.get(current, headers=auth).json()["status"] == "ready"
+    assert client.get(path + "pending", headers=admin).json() == []
+    assert client.get(path + "rooms", headers=admin).json()["rooms"][0]["beds"][0]["nonce"] is None
+    fix = signed()
+    assert submit(fix).json()["result"] == "awaiting_identity"
+
     def confirm(h):
         return client.post(
             path + "confirm", headers=h, json={"nonce": fix["nonce"], "checked_in_person": True}

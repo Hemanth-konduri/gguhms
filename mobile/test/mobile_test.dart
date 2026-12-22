@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hostel_attendance/api.dart';
 import 'package:hostel_attendance/config.dart';
+import 'package:hostel_attendance/main.dart' show PrivacyCover;
 import 'package:hostel_attendance/screens/login_screen.dart';
 import 'package:hostel_attendance/session.dart';
 
@@ -24,6 +27,43 @@ class FakeSession extends Session {
 }
 
 void main() {
+  testWidgets('background cover hides open dialogs and restores them on resume',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      builder: (_, child) => PrivacyCover(child: child!),
+      home: Builder(
+          builder: (context) => TextButton(
+              onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) =>
+                      const AlertDialog(content: Text('Private roster'))),
+              child: const Text('Open'))),
+    ));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Private roster'), findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.text('Private roster'), findsNothing);
+    expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(find.text('Private roster'), findsOneWidget);
+  });
+
+  test('a delayed restore cannot revive a signed-out account', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = Api();
+    await api.saveTokens(Tokens('first', 'refresh', 'student', 'Student'));
+    final restore = api.restore();
+    final logout = api.saveTokens(null);
+    await Future.wait([restore, logout]);
+    expect(api.tokens, isNull);
+    final restarted = Api();
+    await restarted.restore();
+    expect(restarted.tokens, isNull);
+  });
+
   test('local HTTP is restricted to debug and known loopback routes', () {
     for (final host in ['localhost', '10.0.2.2', '127.0.0.1']) {
       final url = 'http://$host:8000/api/v1';

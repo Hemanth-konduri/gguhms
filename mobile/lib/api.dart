@@ -44,22 +44,32 @@ class Api {
   static const _tokensKey = 'tokens';
 
   int _generation = 0;
+  Future<void> _pendingWrite = Future.value();
   Tokens? tokens;
   void Function()? onSessionLost;
 
   Future<void> restore() async {
+    final generation = _generation;
+    await _pendingWrite;
     final saved = await _storage.read(key: _tokensKey);
-    if (saved != null) tokens = Tokens.fromJson(jsonDecode(saved));
+    if (generation == _generation && saved != null) {
+      tokens = Tokens.fromJson(jsonDecode(saved));
+    }
   }
 
   Future<void> saveTokens(Tokens? value) async {
     _generation++;
     tokens = value;
-    if (value == null) {
-      await _storage.delete(key: _tokensKey);
-    } else {
-      await _storage.write(key: _tokensKey, value: jsonEncode(value.toJson()));
-    }
+    await _persist(value);
+  }
+
+  // Keep logout and account changes ordered behind any in-flight token rotation.
+  Future<void> _persist(Tokens? value) {
+    final write = _pendingWrite.then((_) => value == null
+        ? _storage.delete(key: _tokensKey)
+        : _storage.write(key: _tokensKey, value: jsonEncode(value.toJson())));
+    _pendingWrite = write.catchError((Object _) {});
+    return write;
   }
 
   Future<dynamic> get(String path) => _send('GET', path);
@@ -143,13 +153,15 @@ class Api {
 
   Future<bool> _renew() async {
     final prior = tokens;
+    final generation = _generation;
     if (prior == null) return false;
     try {
       final body =
           await post('/auth/refresh', {'refresh_token': prior.refresh});
-      if (prior != tokens) return false;
+      if (generation != _generation || prior != tokens) return false;
       final next = Tokens.fromJson(Map<String, dynamic>.from(body));
-      await _storage.write(key: _tokensKey, value: jsonEncode(next.toJson()));
+      await _persist(next);
+      if (generation != _generation || prior != tokens) return false;
       tokens = next;
       return true;
     } on ApiException catch (e) {

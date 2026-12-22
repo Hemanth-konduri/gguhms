@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, joinedload
 from .. import housing
 from ..config import settings
 from ..db import get_db
-from ..deps import allowed_hostel_ids, audit, err, require_roles, scope
+from ..deps import allowed_hostel_ids, audit, err, lock_session, require_roles, scope
 from ..identity import clear_identity
 from ..lifecycle import invalidate, invalidate_location, lock_user, throttle
 from ..models import (
@@ -192,9 +192,13 @@ def list_students(
     if not include_left:
         query = query.where(Student.left_on.is_(None))
     if q:
-        like = f"%{q.strip()}%"
+        term = q.strip()
         query = query.where(
-            or_(User.name.ilike(like), Student.roll_number.ilike(like), Student.room.ilike(like))
+            or_(
+                User.name.icontains(term, autoescape=True),
+                Student.roll_number.icontains(term, autoescape=True),
+                Student.room.icontains(term, autoescape=True),
+            )
         )
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     page = query.options(joinedload(Student.user)).order_by(Student.roll_number).limit(limit).offset(offset)
@@ -761,6 +765,7 @@ def request_email_change(
     )
     if settings.dev_mode:
         raise err(503, "SMTP_REQUIRED", "Email recovery requires real email delivery with DEV_MODE disabled.")
+    lock_session(db)
     send_code(
         student.user.email,
         old_code,

@@ -1,6 +1,65 @@
 # Hostel attendance readiness
 
-## Phase 6 student access and reminders
+## Phase 7B security and privacy · 22 December 2026
+
+**Local verification passed. Deployment and campus acceptance are pending.** The local build includes Phase 7A. It still uses schema `0018` and requires no migration. No GitHub push, cloud write or live email was performed for this phase.
+
+### Changes verified
+
+- Protected API writes recheck the session, account status and role before the outer transaction commits. A revocation during a pending write rolls back both the change and its audit event. Intentional self-revocation checks the session before invalidation. A stale role is rejected on authenticated requests and staff portal renewal.
+- Login and logout clear old staff views across tabs supporting BroadcastChannel. Only a change signal is sent. The portal discards restored history views and requests no caching or referrer transmission. The hosted shell limits scripts, frames and connections. Early API errors receive privacy headers too.
+- Startup rejects additional excessive runtime grants on roll calls, attendance evidence, corrections and absentee mail. Tests temporarily granted prohibited permissions in an isolated owner transaction and rolled back each change.
+- New audit writes redact more contact, credential, device and location fields. Student search treats wildcard characters literally. Historical logs and backups are unchanged. See [retention and incidents](SECURITY.md#data-retention-and-incidents) for sensitive fields that remain.
+- Production workers clean up expired authentication records and location and face challenges on startup and hourly while running. Account-wide invalidation removes outstanding challenges and push registrations. The automatic job leaves device request history, attendance records and audit history intact.
+- The mobile privacy cover hides the navigator and dialogs while inactive. Android 13 and newer also disable Recents screenshots. This is a privacy cover, not a device lock or a guarantee against screen capture.
+
+### Local evidence
+
+| Check | Result |
+| --- | --- |
+| PostgreSQL 18 and FastAPI | 153 tests passed using restricted runtime permissions |
+| Migration rehearsal | Upgrade, downgrade to 0004, upgrade to 0018, metadata check and runtime grants passed on disposable data |
+| Portal | 6 session tests, 1 local headless Chrome workflow including two-tab logout, production build passed |
+| Mobile | 13 Flutter tests, 1 Flutter-to-API acceptance test and static analysis passed |
+| Dependencies and lint | Ruff and pip check passed. npm audit and pip-audit reported no known vulnerabilities in the checked packages |
+| Hosted setup | In-process checks passed for compiled assets, response headers and disabled business routes without a database. Docker command JSON and local trusted and untrusted Uvicorn proxy handling checked separately |
+| Android | Debug pilot built without Firebase. APK v2 signature verified. SHA-256 `5e29ff6105c923e7fc032c15b2b6390732d4dd8e80debbba13c93bf6592d0b42` |
+
+### Before deployment
+
+1. Verify [proxy configuration](DEPLOYMENT.md#setup-mode) before deploying the root Dockerfile. The previous command forced wildcard trust. The new command honors `FORWARDED_ALLOW_IPS`. Without a trusted ingress, HTTPS requests behind a remote TLS proxy may return 400. Confirm the actual Render ingress and client address handling in staging.
+2. Build and test the container, check Supabase runtime grants, row policies and PostGIS, then verify hosted login, sign-out, provider delivery, protected Maps rendering and cleanup logs. No live cloud inspection was performed for 7B.
+3. Test app switching and resume on actual phones, including older Android and iOS. The Android build reported dependency deprecation warnings. iOS compilation, production signing, independent biometric validation, campus load testing and recovery from a current cloud backup remain open. Firebase and live biometrics remain disabled. Retain the manual register during the pilot.
+
+## Phase 7A audit · 22 December 2026
+
+**Local verification passed. Pilot use only.** Render reported Phase 6 commit `0830db3` live on `deploy/ggu-hostels`. The hosted health endpoint returned `ok` and sign-in availability returned `true`. No live OTP, authenticated cloud action or cloud write was performed. The Supabase connector returned no projects, so current grants and row security could not be independently inspected. The live API checks its expected revision at startup and on health requests. Phase 7A changes remain local and use the existing 0018 schema. No migration is required.
+
+### Findings and fixes
+
+| Area | Change and verification |
+| --- | --- |
+| Staff portal | Discard late responses after sign-out or fresh login, including a second login by the same user. Guard renewal, retries and downloads against session changes. Reject redirects on API requests. Added delayed success and 401 tests. |
+| Mobile session | Serialize secure storage writes and discard stale restoration or renewal results. A delayed restore followed by logout leaves no session after restart in the storage test. |
+| Attendance | A replaced or suspended location policy could leave obsolete evidence awaiting ID and block manual rounds. Student state and staff queues now check the current rule. Tested replacement and fresh verification. Roster joins check hostel as well as block. Schedule dates must fit the calendar. |
+| Corrections | Recheck and lock the acting session after waiting for record locks. A simulated concurrent revocation now returns 401 without saving the request. |
+| Administration | System health compares the actual schema against the API requirement and reports warnings instead of always returning OK. Updated role descriptions for identity, rounds, reports, corrections and absentee mail. |
+| Regression coverage | Replaced the browser test's obsolete 0013 expectation. Added navigation and visibility checks for newer operations. The API inventory checks 105 operations across 91 paths. All declare bearer authentication except health, sign-in availability, OTP request and verification, refresh and logout. This checks declarations. Role and data isolation are exercised separately. |
+
+### Verification evidence
+
+- **143 backend tests passed** on a fresh PostgreSQL 18 cluster under the restricted runtime role. Coverage includes OTP limits, device changes, role and temporary block coverage, transfers, location, identity, attendance concurrency, correction privacy, report totals, exports and simulated mail and push delivery. Alembic upgrade to head, downgrade to 0004, upgrade back to 0018, metadata check and runtime grants succeeded with synthetic data. One earlier run returned an unexpected 401 in the location rule replacement test. Isolation and the complete rerun passed without relaxing authentication. The original cause is unconfirmed.
+- **5 admin session tests and 1 headless Chrome workflow passed** against local fixtures. The workflow covers desktop and narrow layouts, admin, warden and chief warden access. Portal production build passed. This does not exercise every button or a real provider.
+- **12 Flutter tests and 1 Flutter-to-FastAPI integration test passed**. Flutter analysis, Ruff, pip check and the portal build passed. npm audit and pip-audit reported no known vulnerabilities in the checked dependency sets.
+- The Android debug pilot was rebuilt for the hosted API with Firebase disabled. APK v2 signature verified. SHA-256 `5151fa0ed73c478c13b6749b7fb9a8eb2cf343c8b1576ff2e6b2e46b07bddc8a`. This replaces the previous local pilot binary.
+
+### Outstanding release checks
+
+1. Publish and deploy the reviewed Phase 7A changes together. Verify the live commit, health, sign-in and test accounts. Recheck Supabase grants, row security, PostGIS and encrypted restore from a current backup with authorized access.
+2. Keep the paper register authoritative until physical phone, indoor and outdoor GPS, Wi-Fi, manual rounds and register comparisons pass. Local tests used the fallback geometry engine. Docker, iOS, release signing, hardware attestation and campus-scale load were not verified here.
+3. Keep Firebase deferred and live biometrics disabled. Obtain university approval and independent liveness validation before biometric use. Confirm the attendance rate policy, authorized mail recipients, translations and delivery with university staff.
+
+## Phase 6 student access and reminders (historical)
 
 The final 12-test calendar, attendance and reports regression run passed after separating private review notes from warden roster entries.
 

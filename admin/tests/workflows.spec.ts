@@ -372,8 +372,18 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await expect(page.getByText("No matching phone changes")).toBeVisible();
   await button("System").click();
   await expect(page.getByText("Database record summary")).toBeVisible();
-  await expect(page.getByText(/Active \(schema revision 0013\)/)).toBeVisible();
+  await expect(page.getByText("Expected 0018, found 0018. Room assignments available.")).toBeVisible();
   await snap("system");
+  for (const [menu, title] of [
+    ["Roll calls", "Roll-call planner"],
+    ["Reports", "Attendance reports"],
+    ["Absentee emails", "Absentee emails"],
+    ["Corrections", "Attendance corrections"],
+  ]) {
+    await button(menu).click();
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+  }
+  await expect(page.getByText("No requests awaiting review.")).toBeVisible();
   const findResult = async (term: string, group: string) => {
     await button("Global search").click();
     await dialog.getByRole("searchbox").fill(term);
@@ -443,9 +453,17 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await expect(page.locator(".coverDetail")).toContainText("Early return");
   await page.reload();
   await expect(button("Overview")).toBeVisible();
+  const otherTab = await page.context().newPage();
+  await otherTab.goto("/");
+  await expect(otherTab.getByText("Hostel overview")).toBeVisible();
   await button("Sign out").click();
   await form("Sign out");
+  await expect(otherTab.getByRole("button", { name: "Continue" })).toBeVisible();
+  await expect(otherTab.getByText("Hostel overview")).toHaveCount(0);
+  await otherTab.close();
   await login("warden@test.edu", "local-test-only");
+  await expect(button("Corrections")).toHaveCount(0);
+  await expect(button("Absentee emails")).toHaveCount(0);
   await expect(button("Coverage")).toHaveCount(0);
   await expect(button("Staff")).toHaveCount(0);
   await expect(button("Devices")).toHaveCount(0);
@@ -472,6 +490,8 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await button("Sign out").click();
   await form("Sign out");
   await login("chief@test.edu", "local-test-only");
+  await expect(button("Corrections")).toHaveCount(0);
+  await expect(button("Absentee emails")).toHaveCount(0);
   await expect(button("Coverage")).toHaveCount(0);
   await expect(hostelRows).toHaveCount(2);
   await expect(hostelRows.first()).toContainText("Girls Hostel");

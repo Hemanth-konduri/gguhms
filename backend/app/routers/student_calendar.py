@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .. import push
 from ..db import get_db
-from ..deps import audit, err
+from ..deps import audit, err, lock_session
 from ..lifecycle import lock_user
 from ..models import (
     AttendanceRecord,
@@ -120,6 +120,7 @@ def request_change(
         raise err(422, "REQUIRED", "Explain the requested change.")
     lock_user(db, user.id)
     record = db.get(AttendanceRecord, (call_id, user.id), with_for_update=True)
+    lock_session(db)
     if not record:
         raise err(404, "UNAVAILABLE", "Record unavailable.")
     if record.revision != body.revision or not attendance.finalized(db, call_id):
@@ -193,6 +194,7 @@ def review(
     lock_user(db, item.student_id)
     record = db.get(AttendanceRecord, (item.call_id, item.student_id), with_for_update=True)
     db.refresh(item, with_for_update=True)
+    lock_session(db)
     if (
         item.status != "pending"
         or item.revision != record.revision

@@ -35,6 +35,7 @@ from ..models import (
     WardenHostel,
     now,
 )
+from ..readiness import REVISION
 
 router = APIRouter(
     prefix="/administration", tags=["administration"], dependencies=[Depends(require_roles("super_admin"))]
@@ -277,7 +278,8 @@ def system_health(db: Session = Depends(get_db)):
     if version_table and db.scalar(
         text("SELECT has_column_privilege('public.alembic_version','version_num','SELECT')")
     ):
-        revision = db.scalar(text("SELECT version_num FROM public.alembic_version LIMIT 1"))
+        revisions = db.scalars(text("SELECT version_num FROM public.alembic_version")).all()
+        revision = revisions[0] if len(revisions) == 1 else None
 
     rooms_enabled = housing.installed(db)
     rooms_total = (db.scalar(select(func.count(Room.id))) or 0) if rooms_enabled else 0
@@ -293,13 +295,10 @@ def system_health(db: Session = Depends(get_db)):
             "detail": f"PostgreSQL responded in {latency_ms} ms",
         },
         {
-            "name": "Rooms & beds migration (0004)",
-            "status": "ok" if rooms_enabled and revision else "warn",
-            "detail": (
-                f"Active (schema revision {revision or 'unknown'})"
-                if rooms_enabled
-                else "Pending migration 0004"
-            ),
+            "name": "Application database schema",
+            "status": "ok" if rooms_enabled and revision == REVISION else "warn",
+            "detail": f"Expected {REVISION}, found {revision or 'unknown'}. "
+            + ("Room assignments available." if rooms_enabled else "Room assignments unavailable."),
         },
         {
             "name": "Environment mode",
@@ -328,7 +327,7 @@ def system_health(db: Session = Depends(get_db)):
     ]
 
     return {
-        "status": "ok",
+        "status": "ok" if all(check["status"] == "ok" for check in checks) else "warn",
         "checked_at": now(),
         "api_version": "0.2.0",
         "db_latency_ms": latency_ms,

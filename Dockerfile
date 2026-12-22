@@ -16,4 +16,4 @@ COPY backend/hosted.py .
 COPY --from=frontend /site/dist /srv/admin/dist
 USER 10001:10001
 EXPOSE 10000
-CMD ["sh","-c","exec uvicorn hosted:app --host 0.0.0.0 --port ${PORT:-10000} --proxy-headers --forwarded-allow-ips='*' --no-access-log"]
+CMD ["sh","-c","exec uvicorn hosted:app --host 0.0.0.0 --port \"${PORT:-10000}\" --proxy-headers --no-access-log"]

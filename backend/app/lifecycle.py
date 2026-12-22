@@ -5,8 +5,18 @@ from datetime import timedelta
 from sqlalchemy import case, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
-from .deps import err
-from .models import AuthLimit, DeviceChangeRequest, EmailChange, OtpCode, RefreshToken, User, now
+from .deps import err, lock_session
+from .models import (
+    AuthLimit,
+    DeviceChangeRequest,
+    EmailChange,
+    FaceChallenge,
+    OtpCode,
+    PushTarget,
+    RefreshToken,
+    User,
+    now,
+)
 from .security import hash_otp
 
 
@@ -31,6 +41,10 @@ def invalidate_location(db, uid):
 
 
 def invalidate(db, uid):
+    if db.info.get("auth_actor", (None,))[0] == uid:
+        # A password or email change deliberately revokes its own session.
+        lock_session(db)
+        db.info["ending_session"] = db.get_transaction()
     invalidate_location(db, uid)
     db.execute(
         update(RefreshToken)
@@ -38,6 +52,12 @@ def invalidate(db, uid):
         .values(revoked_at=now())
     )
     db.execute(update(OtpCode).where(OtpCode.user_id == uid, OtpCode.used_at.is_(None)).values(used_at=now()))
+    db.execute(delete(FaceChallenge).where(FaceChallenge.student_id == uid))
+    db.execute(
+        delete(PushTarget).where(
+            PushTarget.session_id.in_(select(RefreshToken.id).where(RefreshToken.user_id == uid))
+        )
+    )
     db.execute(delete(EmailChange).where(EmailChange.user_id == uid))
     cancel_pending(db, uid)
 
