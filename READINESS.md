@@ -1,5 +1,13 @@
 # Hostel attendance readiness
 
+## Phase 7F Backup and disaster recovery
+
+**Verified locally.** Daily encrypted backups are opt-in and documented in [RECOVERY.md](RECOVERY.md). Shipping these scripts does not register a Windows task or contact Supabase. Snapshots use AES-256-GCM authenticated encryption, verify table counts before atomic hard-link publishing, record column metadata inside `snapshot.json`, and refuse to overwrite older copies or restore into populated, remote, or wrong-revision databases.
+
+The repeatable recovery drill (`python backend\rehearse_recovery.py`) passed on a temporary loopback PostgreSQL 18 cluster (1/1 passed, cluster stopped and removed afterward). It built the source with `supabase-bootstrap.sql` and migrations `0014`–`0018`, restored into a separate Alembic-migrated `restore_test` database at revision `0018`, preserved attendance records, audit IDs and placement history, and rejected duplicate restores. Local PostgreSQL lacks PostGIS, so the drill omitted only its extension declaration from a temporary copy; repeat with PostGIS before signing off the hosted environment.
+
+Passed `ruff check` on all Phase 7F Python files and 3/3 offline backup job tests (`pytest --noconftest backend/tests/test_backup_job.py`), including stale-snapshot rejection, remote-restore blocking, and Windows DPAPI + private-pipe verification. `.gitignore` now excludes `daily-backup.xml`. Enabling the scheduled Task Scheduler job, verifying an actual scheduled run, and rehearsing a real hosted recovery remain operational sign-off steps.
+
 ## Phase 7E Performance and concurrent attendance
 
 **Verified locally.** The two signed attendance steps retain a per-account limit of 30 per 15 minutes for authenticated, device-bound students sharing Wi-Fi. Login and anonymous source limits remain in place. Room saves now lock residents in ID order and batch the reads for the selected beds.

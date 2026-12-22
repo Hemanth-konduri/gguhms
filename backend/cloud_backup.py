@@ -8,6 +8,7 @@ import os
 import secrets
 import subprocess
 import sys
+import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -85,7 +86,10 @@ def cloud_connection(raw):
 
 
 def export(conn, password, path):
+    if len(password.strip()) < 16:
+        raise ValueError("Use a strong backup passphrase")
     buf = io.BytesIO()
+    metadata = {"created": datetime.now(timezone.utc).isoformat(), "columns": {}}
     counts = {}
     with conn.transaction(), conn.cursor() as cur, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -107,6 +111,8 @@ def export(conn, password, path):
             raise ValueError("Incomplete access")
         for table in tables:
             ident = sql.Identifier("public", table)
+            cur.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(ident))
+            metadata["columns"][table] = [c.name for c in cur.description]
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(ident))
             counts[table] = cur.fetchone()[0]
             with (
@@ -116,6 +122,7 @@ def export(conn, password, path):
                 for data in source:
                     dest.write(data)
         archive.writestr("counts.json", json.dumps(counts))
+        archive.writestr("snapshot.json", json.dumps(metadata))
         bootstrap = (ROOT / "supabase-bootstrap.sql").read_bytes()
         if revision >= "0014":
             bootstrap += b"\nBEGIN;\n" + (ROOT / "migrations/versions/0014_roll_calls.sql").read_bytes()
@@ -139,11 +146,17 @@ def export(conn, password, path):
         archive.writestr("supabase-bootstrap.sql", bootstrap)
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
     encrypted = AESGCM(key(password, salt)).encrypt(nonce, buf.getvalue(), MAGIC)
-    with path.open("xb") as output:
-        output.write(MAGIC + salt + nonce + encrypted)
-    with read_backup(path, password) as checked:
-        if json.loads(checked.read("counts.json")) != counts:
-            raise ValueError("Count verification failed")
+    # Only publish authenticated, complete snapshots. Hard linking never replaces an older file.
+    with tempfile.TemporaryDirectory(dir=path.parent) as stage:
+        candidate = Path(stage) / "encrypted.tmp"
+        with candidate.open("xb") as output:
+            output.write(MAGIC + salt + nonce + encrypted)
+            output.flush()
+            os.fsync(output.fileno())
+        with read_backup(candidate, password) as checked:
+            if json.loads(checked.read("counts.json")) != counts:
+                raise ValueError("Count verification failed")
+        os.link(candidate, path)
 
 
 def read_backup(path, password):
@@ -154,12 +167,17 @@ def read_backup(path, password):
     plain = AESGCM(key(password, data[:16])).decrypt(data[16:28], data[28:], MAGIC)
     archive = zipfile.ZipFile(io.BytesIO(plain))
     tables = snapshot_tables(archive.read("alembic_version").decode().strip())
-    if archive.testzip() or set(archive.namelist()) != set(tables) | {
-        "counts.json",
-        "supabase-bootstrap.sql",
-    }:
+    names = set(archive.namelist())
+    expected = set(tables) | {"counts.json", "supabase-bootstrap.sql"}
+    if len(names) != len(archive.namelist()) or archive.testzip() or names - {"snapshot.json"} != expected:
         raise ValueError("Incomplete archive")
+    if "snapshot.json" in names:
+        meta = json.loads(archive.read("snapshot.json"))
+        if set(meta["columns"]) != set(tables) or not datetime.fromisoformat(meta["created"]).tzinfo:
+            raise ValueError("Incomplete metadata")
     counts = json.loads(archive.read("counts.json"))
+    if set(counts) != set(tables):
+        raise ValueError("Incomplete counts")
     for name in tables:
         if archive.read(name).count(b"\n") != counts[name]:
             raise ValueError("Incomplete table")
@@ -168,7 +186,11 @@ def read_backup(path, password):
 
 def restore_local(conn, path, password):
     """Restore into an empty isolated drill database at the same revision."""
-    if conn.info.host != "127.0.0.1" or conn.info.dbname != "restore_test":
+    if (
+        conn.info.host != "127.0.0.1"
+        or conn.info.hostaddr != "127.0.0.1"
+        or conn.info.dbname != "restore_test"
+    ):
         raise ValueError("Requires disposable local restore_test")
     with read_backup(path, password) as archive, conn.transaction(), conn.cursor() as cur:
         cur.execute("SELECT version_num FROM public.alembic_version")
@@ -176,15 +198,32 @@ def restore_local(conn, path, password):
         if cur.fetchall() != [(revision,)]:
             raise ValueError("Unexpected schema")
         counts = json.loads(archive.read("counts.json"))
+        columns = (
+            json.loads(archive.read("snapshot.json"))["columns"]
+            if "snapshot.json" in archive.namelist()
+            else None
+        )
+        cur.execute("SET LOCAL lock_timeout='5s'")
+        cur.execute("SET LOCAL DateStyle='ISO, YMD'")
+        cur.execute("SET LOCAL TimeZone='UTC'")
         cur.execute("ALTER TABLE public.bed_allocations DISABLE TRIGGER record_placement")
         for name in snapshot_tables(revision):
             if name == "alembic_version":
                 continue
             table = sql.Identifier("public", name)
+            cur.execute(sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE").format(table))
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(table))
             if cur.fetchone()[0]:
                 raise ValueError("Target must be empty")
-            with cur.copy(sql.SQL("COPY {} FROM STDIN").format(table)) as dest:
+            target = table
+            if columns:
+                cur.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(table))
+                if sorted(c.name for c in cur.description) != sorted(columns[name]):
+                    raise ValueError("Different target columns")
+                target = sql.SQL("{} ({})").format(
+                    table, sql.SQL(",").join(map(sql.Identifier, columns[name]))
+                )
+            with cur.copy(sql.SQL("COPY {} FROM STDIN").format(target)) as dest:
                 dest.write(archive.read(name))
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(table))
             if cur.fetchone()[0] != counts[name]:
@@ -203,10 +242,30 @@ def restore_local(conn, path, password):
 def main():
     if not sys.stdin.isatty():
         raise SystemExit("Use an interactive terminal.")
+    if len(sys.argv) == 3 and sys.argv[1] == "--restore-local":
+        password = getpass.getpass("Backup passphrase: ")
+        port = int(input("Isolated local PostgreSQL port: "))
+        user = input("Local restore_test owner: ").strip()
+        if not user:
+            raise ValueError("Missing owner")
+        with psycopg.connect(
+            host="127.0.0.1",
+            hostaddr="127.0.0.1",
+            port=port,
+            dbname="restore_test",
+            user=user,
+            password=getpass.getpass("Local owner password: "),
+            connect_timeout=10,
+        ) as conn:
+            restore_local(conn, Path(sys.argv[2]), password)
+        print("Restored and checked local restore_test. Keep it isolated.")
+        return
     if len(sys.argv) == 2:
         with read_backup(Path(sys.argv[1]), getpass.getpass("Backup passphrase: ")):
             print("Verified encrypted snapshot.")
         return
+    if len(sys.argv) != 1:
+        raise ValueError("Unexpected options")
     password = getpass.getpass("Choose a new backup passphrase (16+ characters): ")
     if len(password) < 16 or password != getpass.getpass("Repeat passphrase: "):
         raise SystemExit("Passphrases differ or are too short.")

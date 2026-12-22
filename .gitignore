@@ -15,6 +15,7 @@ mobile/.flutter-plugins*
 *.dump
 *.backup
 *.ggu
+daily-backup.xml
 backend/supabase.crt
 *.key
 *.p12
