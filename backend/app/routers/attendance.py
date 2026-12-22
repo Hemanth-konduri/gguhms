@@ -192,6 +192,10 @@ def verify(
 
 @router.get("/{call_id}/pending")
 def pending(call_id: UUID, user: User = Depends(roll_calls.writer), db: Session = Depends(get_db)):
+    return _pending(call_id, user, db)
+
+
+def _pending(call_id, user, db, ids=None):
     bid = db.scalar(select(RollCall.block_id).where(RollCall.id == call_id))
     block = roll_calls.assigned_block(db, user, bid)
     open_call(db, call_id, block.id)
@@ -216,6 +220,7 @@ def pending(call_id: UUID, user: User = Depends(roll_calls.writer), db: Session 
             ~select(AttendanceRecord.student_id)
             .where(AttendanceRecord.call_id == call_id, AttendanceRecord.student_id == Student.user_id)
             .exists(),
+            AttendanceProof.student_id.in_(ids) if ids is not None else True,
             Device.status == "active",
             Device.student_id == Student.user_id,
             RefreshToken.revoked_at.is_(None),
@@ -634,20 +639,44 @@ def manual(
     )
     if any(t.student_id not in members for t in targets):
         raise err(409, "STALE", "Refresh this room before marking.")
-    for t in targets:
-        lock_user(db, t.student_id)
-    checks = {row["roll_number"] for row in pending(call_id, user, db)}
+    ids = [t.student_id for t in targets]
+    statuses = dict(
+        db.execute(
+            select(User.id, User.status).where(User.id.in_(ids)).order_by(User.id).with_for_update()
+        ).all()
+    )
+    placements = {
+        p.student_id: p
+        for p in db.scalars(
+            select(Allocation)
+            .where(Allocation.student_id.in_(ids))
+            .order_by(Allocation.student_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    }
+    students = {s.user_id: s for s in db.scalars(select(Student).where(Student.user_id.in_(ids)))}
+    records = {
+        r.student_id: r
+        for r in db.scalars(
+            select(AttendanceRecord).where(
+                AttendanceRecord.call_id == call_id, AttendanceRecord.student_id.in_(ids)
+            )
+        )
+    }
+    checks = {row["roll_number"] for row in _pending(call_id, user, db, ids)}
     for target in targets:
         sid = target.student_id
-        student = db.get(Student, sid)
-        placement = db.get(Allocation, sid, with_for_update={"read": True})
-        record = db.get(AttendanceRecord, (call_id, sid))
+        student = students.get(sid)
+        placement = placements.get(sid)
+        record = records.get(sid)
         revision = record.revision if record else 0
         if (
             not placement
             or placement.room_id != room.id
             or placement.assignment_id != members[sid]
-            or db.get(User, sid).status != "active"
+            or statuses.get(sid) != "active"
+            or not student
             or student.left_on
             or student.hostel_id != block.hostel_id
             or student.block != block.code

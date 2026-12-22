@@ -1,5 +1,13 @@
 # Hostel attendance readiness
 
+## Phase 7E Performance and concurrent attendance
+
+**Verified locally.** The two signed attendance steps retain a per-account limit of 30 per 15 minutes for authenticated, device-bound students sharing Wi-Fi. Login and anonymous source limits remain in place. Room saves now lock residents in ID order and batch the reads for the selected beds.
+
+Eight workers exercised 2,001 synthetic residents on a disposable PostgreSQL 18 database. All 128 signed flows including simulated in-person confirmation passed (median 1,703 ms, p95 1,961 ms). All 468 four-bed saves succeeded (median 561 ms, p95 746 ms). Seven competing duplicates returned conflicts. Exactly 2,000 records were present at revision one and one resident remained pending. These are in-process timings with local durability disabled. Hosted capacity and campus Wi-Fi still need a pilot.
+
+Passed 154 backend tests, one mobile integration, six admin tests, 15 Flutter tests, one isolated Chrome workflow and the additional load test. Ruff, Flutter analysis, portal build and migration rehearsal passed. To repeat the load test from backend, use the ordinary isolated test setup with runtime-grants.sql and run `python -m pytest -qs tests/load_attendance.py`. The fixture clears the dedicated local hostel_test database. No production change.
+
 ## Phase 7D Student and staff mobile workflow
 
 **Verified locally.** Home now shows students their roll-call state or latest receipt. A preview reads status only. A location fix still needs confirmation. Staff start with today's scoped figures and shortcuts to room rounds, students and phone changes. The Chief Warden view is read-only. Coverage expiry clears stale round data. Phone change dialogs identify the student and device.

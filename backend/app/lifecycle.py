@@ -66,7 +66,18 @@ def throttle(db, request, action, identifier, limit):
     """Atomic Postgres counters across workers. Persist even on failed requests."""
     stamp = now()
     source = request.client.host if request.client else "unknown"
-    for bucket, maximum in (("source:" + source, 120), ("account:" + identifier.strip().casefold(), limit)):
+    buckets = [("account:" + identifier.strip().casefold(), limit)]
+    uid, role, device = db.info.get("auth_actor", (None, None, None))
+    # Bound students share campus NAT. Preserve source limits on every login and anonymous request.
+    if not (
+        action in {"attendance-start", "attendance-check"}
+        and role == "student"
+        and device
+        and str(uid) == identifier
+        and db.info.get("auth_session")
+    ):
+        buckets.insert(0, ("source:" + source, 120))
+    for bucket, maximum in buckets:
         key = hash_otp(action, bucket)
         expired = AuthLimit.started <= stamp - timedelta(minutes=15)
         count = db.scalar(
