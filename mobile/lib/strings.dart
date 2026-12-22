@@ -327,6 +327,11 @@ const _labels = <String, List<String>>{
   ],
   'refresh': ['Refresh', 'రిఫ్రెష్', 'रीफ़्रेश'],
   'check': ['Check roll call', 'హాజరు తనిఖీ', 'रोल कॉल जाँचें'],
+  'openUntil': [
+    'Roll call open until',
+    'హాజరు ముగింపు సమయం',
+    'रोल कॉल समाप्ति समय'
+  ],
   'checking': ['Checking…', 'తనిఖీ జరుగుతోంది…', 'जाँच जारी है…'],
   'hint': [
     'Check an open roll call or see your latest attendance.',

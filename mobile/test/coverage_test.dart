@@ -22,6 +22,15 @@ class ShiftApi extends Api {
       };
     }
     if (path.startsWith('/students?')) return {'total': 0, 'items': []};
+    if (path.startsWith('/reports/overview'))
+      return {
+        'blocks': [],
+        'pending_beds': 0,
+        'finalized': 0,
+        'unfinished': 0,
+        'totals': {'present': 0, 'late': 0, 'absent': 0, 'leave': 0}
+      };
+    if (path == '/attendance/rounds') return [];
     if (path.startsWith('/device-change-requests')) return [];
     throw StateError(path);
   }
@@ -33,6 +42,25 @@ class ShiftSession extends Session {
 }
 
 void main() {
+  testWidgets('Chief dashboard opens read-only rounds on a narrow screen',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final session = ShiftSession()
+      ..profile = {'role': 'chief_warden', 'name': 'Chief'};
+    await tester.pumpWidget(ProviderScope(
+        overrides: [sessionProvider.overrideWith((_) => session)],
+        child: const MaterialApp(home: WardenHome())));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Read only'), findsOneWidget);
+    await tester.tap(find.text('View room rounds'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No open roll calls in your assigned'),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
       'Only whole-hostel coverage enables surveys and expiry removes access',
       (tester) async {
@@ -42,6 +70,7 @@ void main() {
         child: const MaterialApp(home: WardenHome())));
     await tester.pumpAndSettle();
     expect(find.textContaining('05:31 IST'), findsOneWidget);
+    expect(find.text('Start room rounds'), findsOneWidget);
     expect(find.byIcon(Icons.explore), findsNothing);
     session.api.whole = true;
     await tester.tap(find.byIcon(Icons.refresh));

@@ -1,5 +1,11 @@
 # Hostel attendance readiness
 
+## Phase 7D Student and staff mobile workflow
+
+**Verified locally.** Home now shows students their roll-call state or latest receipt. A preview reads status only. A location fix still needs confirmation. Staff start with today's scoped figures and shortcuts to room rounds, students and phone changes. The Chief Warden view is read-only. Coverage expiry clears stale round data. Phone change dialogs identify the student and device.
+
+Passed 153 backend tests, one mobile-to-API integration, 15 Flutter tests, six admin tests and one headless workflow. Analysis, portal build, database migration rehearsal and Android pilot v2 signature verification passed. The debug APK targets the hosted service and needs the 7C API for staff summaries. SHA-256 `853a63ccb583e969398226cd62331c191c6d68b5cef82c71eb63893c8ea3c571`. Physical device and iOS checks remain open.
+
 ## Phase 7C Role-scoped attendance dashboard
 
 **Verified locally.** The overview shows today, seven days or thirty days in IST. Finalized counts and the attendance rate are separate from unfinished calls. Blocks with pending entries appear first. Opening a block carries the period and location into Reports. The API filters by current staff scope. Only Super Admins receive the university-wide pending correction count. Chief Wardens retain read-only access.

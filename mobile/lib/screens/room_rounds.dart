@@ -330,8 +330,9 @@ class _RoundsState extends State<RoomRounds> {
                       if (error != null) Text(error!),
                       if (call == null) ...[
                         if (calls.isEmpty && !loading && error == null)
-                          const Text(
-                              'No open roll calls. Open a scheduled call in the staff portal, then refresh.'),
+                          Text(widget.write
+                              ? 'No open roll calls. Open a scheduled call in the staff portal, then refresh.'
+                              : 'No open roll calls in your assigned hostels.'),
                         for (final c in calls)
                           ListTile(
                               contentPadding: EdgeInsets.zero,

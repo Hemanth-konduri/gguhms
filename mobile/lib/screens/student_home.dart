@@ -22,6 +22,7 @@ class StudentHome extends ConsumerStatefulWidget {
 
 class _StudentHomeState extends ConsumerState<StudentHome> {
   int page = 0;
+  int revision = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +54,7 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
                   onPressed: () async {
                     try {
                       await session.refreshProfile();
+                      if (mounted) setState(() => revision++);
                     } on ApiException catch (e) {
                       if (context.mounted) {
                         ScaffoldMessenger.of(context)
@@ -66,7 +68,8 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
               ? Center(
                   child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 640),
-                      child: AttendanceCalendar(session.api)))
+                      child: AttendanceCalendar(session.api,
+                          key: ValueKey(revision))))
               : SafeArea(
                   top: false,
                   child: Center(
@@ -141,7 +144,8 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
                                         style: type.titleLarge?.copyWith(
                                             fontWeight: FontWeight.bold)),
                                     const SizedBox(height: 6),
-                                    _RollCheck(session.api),
+                                    _RollCheck(session.api,
+                                        key: ValueKey(revision)),
                                     const SizedBox(height: 20),
                                     _ActionRow(
                                         icon: Icons.near_me_outlined,
@@ -236,7 +240,7 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
 }
 
 class _RollCheck extends StatefulWidget {
-  const _RollCheck(this.api);
+  const _RollCheck(this.api, {super.key});
   final Api api;
   @override
   State<_RollCheck> createState() => _RollCheckState();
@@ -245,14 +249,27 @@ class _RollCheck extends StatefulWidget {
 class _RollCheckState extends State<_RollCheck> {
   bool busy = false;
   String? result;
+  bool ready = false;
 
-  Future<void> check() async {
+  @override
+  void initState() {
+    super.initState();
+    check(preview: true);
+  }
+
+  Future<void> check({bool preview = false}) async {
     setState(() => busy = true);
     try {
       final call = await widget.api.get('/attendance/current');
       if (!mounted) return;
+      ready = call['status'] == 'ready';
       switch (call['status']) {
         case 'ready':
+          final end = DateTime.parse(call['ends_at'])
+              .toUtc()
+              .add(const Duration(hours: 5, minutes: 30));
+          result = '${t("openUntil")} ${end.toString().substring(11, 16)} IST';
+          if (preview) return;
           final proceed = await showDialog<bool>(
               context: context,
               builder: (context) => AlertDialog(
@@ -270,14 +287,9 @@ class _RollCheckState extends State<_RollCheck> {
           if (!mounted || proceed != true) return;
           result = await checkLocation(widget.api,
               callId: call['call_id'] as String);
+          ready = false;
         case 'verified':
-          result = language.value != 'en' && call['attendance'] != null
-              ? '${t('recorded')} · ${t(call["attendance"])}'
-              : call['attendance'] == 'present'
-                  ? 'Attendance recorded · Present'
-                  : call['attendance'] == 'absent'
-                      ? 'Attendance recorded · Absent. Contact your warden if this is incorrect.'
-                      : 'ID checked. Ask your warden to review this entry.';
+          result = '${t('recorded')} · ${t(call["attendance"] ?? "pending")}';
         case 'awaiting_identity':
           result = t('showID');
         default:
@@ -313,12 +325,27 @@ class _RollCheckState extends State<_RollCheck> {
   @override
   Widget build(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(t('hint')),
+        if (result != null)
+          Semantics(
+              liveRegion: true,
+              child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                      color: const Color(0xfff1ecf8),
+                      borderRadius: BorderRadius.circular(14)),
+                  child: Text(result!,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, color: _plum))))
+        else
+          Text(t('hint')),
         const SizedBox(height: 10),
         FilledButton(
             onPressed: busy ? null : check,
-            child: Text(busy ? t('checking') : t('check'))),
-        if (result != null) Semantics(liveRegion: true, child: Text(result!)),
+            child: Text(busy
+                ? t('checking')
+                : ready
+                    ? t('verify')
+                    : t('check'))),
       ]);
 }
 
