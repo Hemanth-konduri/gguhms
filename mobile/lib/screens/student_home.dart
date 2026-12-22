@@ -8,6 +8,7 @@ import '../api.dart';
 import '../location_check.dart';
 import '../strings.dart';
 import 'identity_screen.dart';
+import 'leaves_screen.dart';
 
 const _plum = Color(0xff41245c);
 const _ink = Color(0xff28232d);
@@ -171,6 +172,18 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
                                             MaterialPageRoute(
                                                 builder: (_) => IdentityScreen(
                                                     session.api)))),
+                                    const SizedBox(height: 8),
+                                    _ActionRow(
+                                        icon: Icons.exit_to_app_outlined,
+                                        title: 'Leaves & Outings',
+                                        detail:
+                                            'Home leave slips, released outings & gate pass',
+                                        onTap: () => Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                                builder: (_) =>
+                                                    StudentLeavesScreen(
+                                                        session.api)))),
                                   ]
                                 : [
                                     Text(t('profile'),

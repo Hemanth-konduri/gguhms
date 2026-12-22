@@ -8,6 +8,7 @@ import '../session.dart';
 import '../strings.dart';
 import 'survey_screen.dart';
 import 'room_rounds.dart';
+import 'leaves_screen.dart';
 
 /// Staff workspace.
 class WardenHome extends ConsumerStatefulWidget {
@@ -289,6 +290,21 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
               Text(session.profile?['name'] ?? 'Staff home',
                   style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 16),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.assignment_turned_in_outlined),
+                  title: const Text('Leaves & Outings'),
+                  subtitle: const Text('Verify parent calls & approve passes'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => WardenLeavesScreen(session.api),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(

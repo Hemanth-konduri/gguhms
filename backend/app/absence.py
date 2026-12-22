@@ -20,6 +20,7 @@ from .models import (
     CoverageCancellation,
     Guardian,
     Hostel,
+    LeaveRequest,
     RollCall,
     Student,
     User,
@@ -69,13 +70,23 @@ def absent(call):
     )
 
 
+def on_approved_leave(call):
+    return select(LeaveRequest.student_id).where(
+        LeaveRequest.status.in_(("approved", "out")),
+        LeaveRequest.departure_at <= call.closes_at,
+        LeaveRequest.expected_return_at >= call.opens_at,
+    )
+
+
 def residents(call, block):
+    # Suppress absentee emails for students with an approved or active leave/outing pass.
     return (
         select(User, Guardian.email)
         .join(Student, Student.user_id == User.id)
         .outerjoin(Guardian, Guardian.student_id == User.id)
         .where(
             User.id.in_(absent(call)),
+            ~User.id.in_(on_approved_leave(call)),
             User.status == "active",
             User.role == "student",
             Student.left_on.is_(None),

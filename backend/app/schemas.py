@@ -177,6 +177,7 @@ class StudentIn(BaseModel):
     bed: int | None = Field(None, ge=1, le=500)
     name: str = Field(min_length=1, max_length=120)
     roll_number: str = Field(min_length=1, max_length=30)
+    hostel_member_id: str | None = Field(default=None, max_length=30)
     email: EmailStr
     phone: str | None = Field(default=None, max_length=20)
     hostel_id: uuid.UUID
@@ -190,6 +191,7 @@ class StudentIn(BaseModel):
 class StudentPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    hostel_member_id: str | None = Field(default=None, max_length=30)
     email: EmailStr | None = None
     phone: str | None = Field(default=None, max_length=20)
     block: str | None = Field(default=None, max_length=20)
@@ -218,6 +220,7 @@ class StudentOut(BaseModel):
     id: uuid.UUID
     name: str
     roll_number: str
+    hostel_member_id: str | None = None
     email: str | None
     phone: str | None
     hostel_id: uuid.UUID

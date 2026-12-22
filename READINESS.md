@@ -1,5 +1,17 @@
 # Hostel attendance readiness
 
+## Digital Leave & Outing Management (L1–L6)
+
+**Implemented and statically verified. Apply migration `0019` and run `runtime-grants.sql` before live use.**
+
+- **Primary Hostel ID (`students.hostel_member_id`)** — unique, non-empty identifier alongside `roll_number`, snapshotted on every leave/outing slip and prioritized across search, review modals, gate console, and mobile screens.
+- **L1 Schema & RLS** ([0019_leave_management.sql](backend/migrations/versions/0019_leave_management.sql), [0019_leave_management.py](backend/migrations/versions/0019_leave_management.py), [runtime-grants.sql](backend/runtime-grants.sql)) — `outing_windows` (no duplicate active windows via unique partial indexes), `outing_change_requests`, `leave_requests` (DB `CHECK` enforcing mandatory `parent_verified IS TRUE` before `approved`/`out`/`returned`), append-only `leave_events`, and `gate_security` role (excluded from `STAFF_ROLES`).
+- **L2 Leave & Outing API** ([leaves.py](backend/app/routers/leaves.py)) — scheduled & repeating outing windows (`release_at`, `repeat_weekly`), Chief Warden > Warden hierarchy (wardens blocked from editing/cancelling Chief-owned windows and submit change requests instead), live outing counts, mandatory parent call verification, and HMAC-SHA256 QR pass derivation (only SHA-256 hash stored in DB).
+- **L3 Gate Security API & Console** ([gate.py](backend/app/routers/gate.py), [Gate.tsx](admin/src/Gate.tsx)) — least-privilege `gate_security` endpoints & standalone UI with zero access to staff/admin menus or private family data. Constant-time QR token check, atomic row-locked `checkout`/`checkin`, and automatic `overdue` / `late_return` flags.
+- **L4 Admin & Warden Web UI** ([Leaves.tsx](admin/src/Leaves.tsx)) — **Leaves & outings** page with Requests queue, mandatory parent-verification review modal, Outing windows scheduler with live analytics, and Change requests queue.
+- **L5 Mobile App** ([leaves_screen.dart](mobile/lib/screens/leaves_screen.dart)) — student Home Leave & released Outing slip forms + signed Gate Pass dialog, and warden mobile quick-review queue. `flutter analyze --no-pub` passed with no issues.
+- **L6 Attendance Integration** ([attendance.py](backend/app/routers/attendance.py), [absence.py](backend/app/absence.py)) — roll-call rosters display `hostel_member_id` and overlapping `active_leave` passes; absentee email dispatch excludes students with overlapping `approved` or `out` passes.
+
 ## Phase 7F Backup and disaster recovery
 
 **Verified locally.** Daily encrypted backups are opt-in and documented in [RECOVERY.md](RECOVERY.md). Shipping these scripts does not register a Windows task or contact Supabase. Snapshots use AES-256-GCM authenticated encryption, verify table counts before atomic hard-link publishing, record column metadata inside `snapshot.json`, and refuse to overwrite older copies or restore into populated, remote, or wrong-revision databases.

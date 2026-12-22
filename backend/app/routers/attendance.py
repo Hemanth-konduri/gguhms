@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import Field, StrictBool
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, text
 from sqlalchemy.orm import Session
 
 from .. import push
@@ -26,6 +26,7 @@ from ..models import (
     Device,
     Floor,
     Hostel,
+    LeaveRequest,
     RefreshToken,
     RollCall,
     RollMember,
@@ -356,21 +357,40 @@ def roster_call(db, user, call_id):
 @router.get("/{call_id}/roster")
 def roster(call_id: UUID, user: User = Depends(require_roles(*STAFF_ROLES)), db: Session = Depends(get_db)):
     block, call = roster_call(db, user, call_id)
-    rows = db.execute(
-        select(RollMember, User, Student, AttendanceRecord)
-        .select_from(RollMember)
-        .join(User, User.id == RollMember.student_id)
-        .join(Student, Student.user_id == User.id)
-        .outerjoin(
-            AttendanceRecord,
-            and_(
-                AttendanceRecord.call_id == RollMember.call_id,
-                AttendanceRecord.student_id == RollMember.student_id,
-            ),
+    rows = list(
+        db.execute(
+            select(RollMember, User, Student, AttendanceRecord)
+            .select_from(RollMember)
+            .join(User, User.id == RollMember.student_id)
+            .join(Student, Student.user_id == User.id)
+            .outerjoin(
+                AttendanceRecord,
+                and_(
+                    AttendanceRecord.call_id == RollMember.call_id,
+                    AttendanceRecord.student_id == RollMember.student_id,
+                ),
+            )
+            .where(RollMember.call_id == call_id)
+            .order_by(Student.roll_number)
         )
-        .where(RollMember.call_id == call_id)
-        .order_by(Student.roll_number)
     )
+    active_leaves: dict[UUID, dict] = {}
+    if rows and db.scalar(text("SELECT to_regclass('public.leave_requests')")) is not None:
+        sids = [m.student_id for m, _, _, _ in rows]
+        for lv in db.scalars(
+            select(LeaveRequest).where(
+                LeaveRequest.student_id.in_(sids),
+                LeaveRequest.status.in_(("approved", "out")),
+                LeaveRequest.departure_at <= call.closes_at,
+                LeaveRequest.expected_return_at >= call.opens_at,
+            )
+        ):
+            active_leaves[lv.student_id] = {
+                "pass_code": lv.pass_code,
+                "kind": lv.kind,
+                "status": lv.status,
+                "expected_return_at": lv.expected_return_at,
+            }
     items = []
     for member, person, student, record in rows:
         visible = user.role == "super_admin" or (
@@ -380,10 +400,12 @@ def roster(call_id: UUID, user: User = Depends(require_roles(*STAFF_ROLES)), db:
             {
                 "student_id": member.student_id if visible else None,
                 "name": person.name if visible else "Former resident",
+                "hostel_member_id": student.hostel_member_id if visible else None,
                 "roll_number": student.roll_number if visible else None,
                 "status": record.status if record else "pending",
                 "revision": record.revision if record else 0,
                 "reason": record.reason if record and visible else None,
+                "active_leave": active_leaves.get(member.student_id) if visible else None,
             }
         )
     return {

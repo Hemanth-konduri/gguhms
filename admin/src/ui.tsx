@@ -28,6 +28,7 @@ export type Page =
   | "Devices"
   | "Identity"
   | "Roll calls"
+  | "Leaves & outings"
   | "Reports"
   | "Corrections"
   | "Absentee emails"

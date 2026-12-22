@@ -75,6 +75,19 @@ BEGIN
         GRANT SELECT, INSERT, UPDATE (status, decided_at, decided_by, outcome) ON public.identity_reviews TO hostel_runtime;
         GRANT SELECT, INSERT, DELETE ON public.face_templates, public.face_challenges TO hostel_runtime;
     END IF;
+    IF to_regclass('public.leave_events') IS NOT NULL THEN
+        GRANT SELECT, INSERT, UPDATE ON public.outing_windows, public.outing_change_requests, public.leave_requests TO hostel_runtime;
+        GRANT SELECT, INSERT ON public.leave_events TO hostel_runtime;
+        GRANT USAGE ON SEQUENCE public.leave_events_id_seq TO hostel_runtime;
+        DROP POLICY IF EXISTS api_only ON public.outing_windows;
+        DROP POLICY IF EXISTS api_only ON public.outing_change_requests;
+        DROP POLICY IF EXISTS api_only ON public.leave_requests;
+        DROP POLICY IF EXISTS api_only ON public.leave_events;
+        CREATE POLICY api_only ON public.outing_windows FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+        CREATE POLICY api_only ON public.outing_change_requests FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+        CREATE POLICY api_only ON public.leave_requests FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+        CREATE POLICY api_only ON public.leave_events FOR ALL TO hostel_runtime USING (true) WITH CHECK (true);
+    END IF;
     IF to_regclass('public.face_consents') IS NOT NULL THEN
         GRANT SELECT, INSERT ON public.face_consents TO hostel_runtime;
         GRANT USAGE ON SEQUENCE public.face_consents_id_seq TO hostel_runtime;

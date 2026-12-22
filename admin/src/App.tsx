@@ -75,6 +75,8 @@ import {
 import Survey from "./Survey";
 import Location from "./Location";
 import Login from "./Login";
+import GateConsole from "./Gate";
+import Leaves from "./Leaves";
 
 const icons = {
   Overview: LayoutDashboard,
@@ -87,6 +89,7 @@ const icons = {
   Devices: SmartphoneNfc,
   Identity: BadgeCheck,
   "Roll calls": CalendarDays,
+  "Leaves & outings": CalendarClock,
   Reports: ChartColumn,
   Corrections: ScrollText,
   "Absentee emails": Mail,
@@ -751,6 +754,7 @@ function Dashboard({
     "Rooms & beds": <Rooms key={filter} />,
     Identity: <Identity />,
     "Roll calls": <RollCalls key={revision} />,
+    "Leaves & outings": <Leaves key={revision} />,
     Reports: <Reports key={filter} />,
     Corrections: admin && <Corrections />,
     "Absentee emails": admin && <AbsenceMail />,
@@ -979,6 +983,18 @@ export default function App() {
         login={(s) => {
           setSession(s);
           set(s);
+          notifyTabs();
+        }}
+      />
+    );
+  if (session.role === "gate_security")
+    return (
+      <GateConsole
+        session={session}
+        logout={() => {
+          setSession(null);
+          set(null);
+          setChanged(false);
           notifyTabs();
         }}
       />

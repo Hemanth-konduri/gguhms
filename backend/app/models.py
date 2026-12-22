@@ -30,7 +30,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
 
-ROLES = ("super_admin", "chief_warden", "warden", "student")
+ROLES = ("super_admin", "chief_warden", "warden", "gate_security", "student")
 STAFF_ROLES = ("super_admin", "chief_warden", "warden")
 
 
@@ -173,6 +173,7 @@ class Student(Base):
     __table_args__ = (UniqueConstraint("user_id", "hostel_id", name="uq_student_hostel"),)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     roll_number: Mapped[str] = mapped_column(String(30), unique=True)
+    hostel_member_id: Mapped[str | None] = mapped_column(String(30), unique=True)
     hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"), index=True)
     block: Mapped[str | None] = mapped_column(String(20))
     room: Mapped[str | None] = mapped_column(String(20))
@@ -606,3 +607,88 @@ class PushJob(Base):
     due: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int]
     __table_args__ = (Index("ix_push_due","due"),)
+
+
+class OutingWindow(Base):
+    """Scheduled Sunday/special outing release created by a Chief Warden or Warden."""
+
+    __tablename__ = "outing_windows"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    category: Mapped[str | None] = mapped_column(String(5))
+    hostel_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("hostels.id"))
+    block: Mapped[str | None] = mapped_column(String(20))
+    outing_date: Mapped[date] = mapped_column(Date)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    release_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    repeat_weekly: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(12), default="scheduled")
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_by_role: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str | None] = mapped_column(String(240))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class OutingChangeRequest(Base):
+    """Warden request asking a Chief Warden to edit or cancel a Chief-owned outing window."""
+
+    __tablename__ = "outing_change_requests"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    window_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("outing_windows.id"))
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    request_type: Mapped[str] = mapped_column(String(12))
+    reason: Mapped[str] = mapped_column(String(240))
+    proposed_changes: Mapped[dict | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(String(240))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class LeaveRequest(Base):
+    """Digital Home Leave or Outing slip. Parent verification is mandatory for approval."""
+
+    __tablename__ = "leave_requests"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    pass_code: Mapped[str] = mapped_column(String(24), unique=True)
+    pass_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id"))
+    hostel_member_id: Mapped[str | None] = mapped_column(String(30), index=True)
+    roll_number: Mapped[str] = mapped_column(String(30))
+    hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"))
+    block: Mapped[str | None] = mapped_column(String(20))
+    kind: Mapped[str] = mapped_column(String(12))
+    outing_window_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("outing_windows.id"))
+    departure_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expected_return_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    destination: Mapped[str] = mapped_column(String(160))
+    reason: Mapped[str] = mapped_column(String(240))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    parent_verified: Mapped[bool | None] = mapped_column(Boolean)
+    parent_verified_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    parent_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(String(240))
+    checked_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_out_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_in_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    late_return: Mapped[bool] = mapped_column(Boolean, default=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class LeaveEvent(Base):
+    """Append-only digital register replacing paper hostel and gate registers."""
+
+    __tablename__ = "leave_events"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("leave_requests.id"))
+    event: Mapped[str] = mapped_column(String(24))
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    actor_role: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str | None] = mapped_column(String(240))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
