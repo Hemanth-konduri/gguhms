@@ -261,7 +261,7 @@ function StaffForm({
             value={role}
             onChange={(e) => setRole(e.target.value)}
           >
-            {["warden", "chief_warden", "super_admin"].map((r) => (
+            {["warden", "chief_warden", "super_admin", "gate_security"].map((r) => (
               <option key={r} value={r}>
                 {nameOf(r)}
               </option>
@@ -945,7 +945,7 @@ export function StaffPage() {
             onChange={(e) => setRole(e.target.value)}
           >
             <option value="">All roles</option>
-            {["super_admin", "chief_warden", "warden"].map((r) => (
+            {["super_admin", "chief_warden", "warden", "gate_security"].map((r) => (
               <option key={r} value={r}>
                 {nameOf(r)}
               </option>

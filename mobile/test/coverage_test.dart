@@ -21,6 +21,7 @@ class ShiftApi extends Api {
         ]
       };
     }
+    if (path.startsWith('/leaves/requests')) return {'total': 0, 'items': []};
     if (path.startsWith('/students?')) return {'total': 0, 'items': []};
     if (path.startsWith('/reports/overview'))
       return {
@@ -55,6 +56,11 @@ void main() {
         child: const MaterialApp(home: WardenHome())));
     await tester.pumpAndSettle();
     expect(find.textContaining('Read only'), findsOneWidget);
+    await tester.scrollUntilVisible(
+        find.text('View room rounds').hitTestable(), 110,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('View room rounds'));
     await tester.pumpAndSettle();
     expect(find.textContaining('No open roll calls in your assigned'),

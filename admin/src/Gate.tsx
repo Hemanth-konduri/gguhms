@@ -45,6 +45,7 @@ export default function GateConsole({
 }) {
   const [tab, setTab] = useState<"scan" | "out" | "ready">("scan");
   const [q, setQ] = useState("");
+  const [signed, setSigned] = useState("");
   const [matches, setMatches] = useState<GatePass[]>([]);
   const [active, setActive] = useState<ActiveState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -71,9 +72,11 @@ export default function GateConsole({
     setError("");
     setNotice("");
     try {
-      const rows = await api<GatePass[]>(
-        "/gate/lookup?q=" + encodeURIComponent(term),
-      );
+      setMatches([]);
+      setSigned("");
+      const rows = await post<GatePass[]>("/gate/lookup", { q: term });
+      setQ("");
+      setSigned(rows.length && term.startsWith(rows[0].pass_code+".") ? term : "");
       setMatches(rows);
       if (!rows.length) setError("No matching pass found.");
     } catch (err) {
@@ -84,6 +87,9 @@ export default function GateConsole({
   }
 
   async function scan(pass: GatePass, action: "checkout" | "checkin") {
+    const token = tab==="scan" && signed.startsWith(pass.pass_code + ".") ? signed : null;
+    if (!window.confirm((token ? "Verify the signed pass" : "Confirm you checked the physical university ID") +
+      " for " + pass.student_name + " (" + pass.roll_number + ") and check " + (action === "checkout" ? "OUT?" : "IN?"))) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -91,12 +97,15 @@ export default function GateConsole({
       const body: Record<string, unknown> = {
         expected_revision: pass.revision,
       };
-      if (q.includes(".")) body.qr_token = q.trim();
+      if (token) body.qr_token = token;
+      else body.checked_id = true;
       const updated = await post<GatePass>(
         `/gate/passes/${pass.id}/${action}`,
         body,
       );
-      setMatches((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      setMatches([]);
+      setSigned("");
+      setQ("");
       setNotice(
         action === "checkout"
           ? `${updated.student_name} checked OUT.`
@@ -245,7 +254,8 @@ export default function GateConsole({
                   aria-label="Scan QR token or enter Hostel ID"
                   placeholder="Scan QR pass or enter Hostel ID, Pass Code or Roll Number"
                   value={q}
-                  onChange={(e) => setQ(e.target.value)}
+                  autoComplete="off" spellCheck={false} disabled={busy}
+                  onChange={(e) => { setSigned("");setMatches([]); setQ(e.target.value); }}
                 />
               </div>
               <button className="primary" type="submit" disabled={busy}>

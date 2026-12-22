@@ -13,15 +13,16 @@ import hmac
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import audit, err, require_roles
-from ..lifecycle import throttle
+from ..lifecycle import lock_user, throttle
 from ..models import Hostel, LeaveEvent, LeaveRequest, User, now
+from .leaves import eligible
 
 router = APIRouter(prefix="/gate", tags=["gate"])
 GATE_ROLES = ("gate_security", "super_admin")
@@ -33,7 +34,8 @@ class Strict(BaseModel):
 
 class GateScanIn(Strict):
     expected_revision: int = Field(ge=1, strict=True)
-    qr_token: str | None = Field(default=None, max_length=120)
+    qr_token: str | None = Field(default=None, min_length=1, max_length=120)
+    checked_id: bool = Field(default=False, strict=True)
     note: str | None = Field(default=None, max_length=240)
 
     @field_validator("note")
@@ -77,7 +79,9 @@ def _gate_view(r: LeaveRequest, student_name: str, hostel_name: str, stamp: date
     }
 
 
-def _log_event(db: Session, request_id: uuid.UUID, event: str, actor: User, stamp: datetime, note: str | None):
+def _log_event(
+    db: Session, request_id: uuid.UUID, event: str, actor: User, stamp: datetime, note: str | None
+):
     db.add(
         LeaveEvent(
             request_id=request_id,
@@ -90,22 +94,27 @@ def _log_event(db: Session, request_id: uuid.UUID, event: str, actor: User, stam
     )
 
 
-@router.get("/lookup")
+class Lookup(Strict):
+    q: str = Field(min_length=1, max_length=120)
+
+
+@router.post("/lookup")
 def gate_lookup(
     request: Request,
-    q: str = Query(..., min_length=1, max_length=120),
+    body: Lookup,
     user: User = Depends(require_roles(*GATE_ROLES)),
     db: Session = Depends(get_db),
 ):
     throttle(db, request, "gate-lookup", str(user.id), 120)
-    term = q.strip()
+    term = body.q
     stamp = now()
     base = (
         select(LeaveRequest, User.name.label("student_name"), Hostel.name.label("hostel_name"))
         .join(User, User.id == LeaveRequest.student_id)
         .join(Hostel, Hostel.id == LeaveRequest.hostel_id)
     )
-    if "." in term:
+    base = base.where(LeaveRequest.status.in_(("approved", "out")))
+    if "." in term and term.startswith(("HL-", "OT-")):
         # Signed QR token lookup (verified via hashed token)
         digest = _hash(term)
         rows = [
@@ -117,11 +126,10 @@ def gate_lookup(
         rows = list(
             db.execute(
                 base.where(
-                    LeaveRequest.status.in_(("approved", "out", "returned")),
                     or_(
-                        LeaveRequest.hostel_member_id.icontains(term, autoescape=True),
-                        LeaveRequest.pass_code.icontains(term, autoescape=True),
-                        LeaveRequest.roll_number.icontains(term, autoescape=True),
+                        func.upper(LeaveRequest.hostel_member_id) == term.upper(),
+                        func.upper(LeaveRequest.pass_code) == term.upper(),
+                        func.upper(LeaveRequest.roll_number) == term.upper(),
                     ),
                 )
                 .order_by(LeaveRequest.departure_at.desc())
@@ -144,12 +152,22 @@ def gate_active(
     )
     out_rows = list(
         db.execute(
-            base.where(LeaveRequest.status == "out").order_by(LeaveRequest.expected_return_at.asc()).limit(200)
+            base.where(LeaveRequest.status == "out")
+            .order_by(LeaveRequest.expected_return_at.asc())
+            .limit(200)
         )
     )
     ready_rows = list(
         db.execute(
-            base.where(LeaveRequest.status == "approved").order_by(LeaveRequest.departure_at.asc()).limit(200)
+            base.where(
+                LeaveRequest.status == "approved",
+                LeaveRequest.departure_at <= stamp,
+                LeaveRequest.expected_return_at > stamp,
+                User.status == "active",
+                Hostel.active,
+            )
+            .order_by(LeaveRequest.departure_at.asc())
+            .limit(200)
         )
     )
     return {
@@ -167,6 +185,9 @@ def gate_checkout(
     user: User = Depends(require_roles(*GATE_ROLES)),
     db: Session = Depends(get_db),
 ):
+    sid = db.scalar(select(LeaveRequest.student_id).where(LeaveRequest.id == req_id))
+    if sid:
+        lock_user(db, sid)
     leave = db.scalar(select(LeaveRequest).where(LeaveRequest.id == req_id).with_for_update())
     if not leave:
         raise err(404, "NOT_FOUND", "Gate pass not found.")
@@ -174,9 +195,20 @@ def gate_checkout(
         raise err(409, "STALE_PASS", "Pass status changed. Re-scan and try again.")
     if leave.status != "approved" or leave.parent_verified is not True:
         raise err(409, "NOT_ELIGIBLE", "Only parent-verified approved passes can check OUT.")
+    if body.qr_token is None and not body.checked_id:
+        raise err(422, "ID_REQUIRED", "Scan the signed pass or confirm a physical ID check.")
     _verify_qr_if_present(leave, body.qr_token)
 
     stamp = now()
+    eligible(db, leave, stamp)
+    if stamp < leave.departure_at:
+        raise err(409, "TOO_EARLY", "Departure time has not arrived.")
+    if db.scalar(
+        select(LeaveRequest.id).where(
+            LeaveRequest.student_id == leave.student_id, LeaveRequest.status == "out"
+        )
+    ):
+        raise err(409, "ALREADY_OUT", "Record the previous return first.")
     leave.status = "out"
     leave.checked_out_at = stamp
     leave.checked_out_by = user.id
@@ -189,7 +221,11 @@ def gate_checkout(
         "leave.checked_out",
         "leave_request",
         leave.id,
-        after={"pass_code": leave.pass_code, "hostel_member_id": leave.hostel_member_id},
+        after={
+            "method": "signed" if body.qr_token else "physical_id",
+            "pass_code": leave.pass_code,
+            "hostel_member_id": leave.hostel_member_id,
+        },
     )
     db.commit()
     student_user = db.get(User, leave.student_id)
@@ -212,10 +248,13 @@ def gate_checkin(
         raise err(409, "STALE_PASS", "Pass status changed. Re-scan and try again.")
     if leave.status != "out":
         raise err(409, "NOT_OUT", "Only departed passes can check IN.")
+    if body.qr_token is None and not body.checked_id:
+        raise err(422, "ID_REQUIRED", "Scan the signed pass or confirm a physical ID check.")
     _verify_qr_if_present(leave, body.qr_token)
 
     stamp = now()
     is_late = stamp > leave.expected_return_at
+    leave.pass_hash = None
     leave.status = "returned"
     leave.checked_in_at = stamp
     leave.checked_in_by = user.id
@@ -235,6 +274,7 @@ def gate_checkin(
             "pass_code": leave.pass_code,
             "hostel_member_id": leave.hostel_member_id,
             "late_return": is_late,
+            "method": "signed" if body.qr_token else "physical_id",
         },
     )
     db.commit()

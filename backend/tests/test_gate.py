@@ -8,24 +8,17 @@ LEAVES = "/api/v1/leaves"
 GATE = "/api/v1/gate"
 
 
-def test_gate_security_least_privilege_and_lifecycle(client, admin, world):
-    # Create a gate_security user (manual DB or staff creation)
-    from app.db import SessionLocal
-    from app.models import User
-    from app.security import hash_password
-
+def test_gate_security_least_privilege_and_lifecycle(client, admin, world, monkeypatch):
     pw = "gate-secret-789"
-    with SessionLocal() as db:
-        db.add(
-            User(
-                role="gate_security",
-                name="Main Gate Guard",
-                email="gate@test.edu",
-                password_hash=hash_password(pw),
-                status="active",
-            )
-        )
-        db.commit()
+    created = client.post(
+        "/api/v1/staff",
+        headers=admin,
+        json={"role": "gate_security", "name": "Main Gate Guard", "email": "gate@test.edu", "password": pw},
+    )
+    assert created.status_code == 201, created.text
+    assert any(
+        item["id"] == created.json()["id"] for item in client.get("/api/v1/staff", headers=admin).json()
+    )
     guard = staff_login(client, "gate@test.edu", pw)
 
     # Gate security is BLOCKED from all staff/admin endpoints
@@ -68,7 +61,7 @@ def test_gate_security_least_privilege_and_lifecycle(client, admin, world):
     qr = client.get(f"{LEAVES}/requests/{rid}/qr", headers=student).json()["qr_token"]
 
     # Lookup by QR token returns ONLY minimal guard view (NO destination, reason, parent details)
-    hits = client.get(f"{GATE}/lookup?q={qr}", headers=guard)
+    hits = client.post(f"{GATE}/lookup", json={"q": qr}, headers=guard)
     assert hits.status_code == 200
     view = hits.json()[0]
     assert view["pass_code"] == approved["pass_code"]
@@ -82,6 +75,23 @@ def test_gate_security_least_privilege_and_lifecycle(client, admin, world):
     )
     assert bad.status_code == 403
 
+    assert (
+        client.post(
+            f"{GATE}/passes/{rid}/checkout", headers=guard, json={"expected_revision": view["revision"]}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            f"{GATE}/passes/{rid}/checkout",
+            headers=guard,
+            json={"expected_revision": view["revision"], "checked_id": True},
+        ).status_code
+        == 409
+    )
+    from app.routers import gate
+
+    monkeypatch.setattr(gate, "now", lambda: dep)
     # Valid checkout
     out = client.post(
         f"{GATE}/passes/{rid}/checkout",
@@ -101,6 +111,7 @@ def test_gate_security_least_privilege_and_lifecycle(client, admin, world):
         == 409
     )
 
+    monkeypatch.setattr(gate, "now", lambda: ret + timedelta(minutes=1))
     # Valid checkin
     back = client.post(
         f"{GATE}/passes/{rid}/checkin",
@@ -108,4 +119,5 @@ def test_gate_security_least_privilege_and_lifecycle(client, admin, world):
         json={"expected_revision": out.json()["revision"], "qr_token": qr},
     )
     assert back.status_code == 200
-    assert back.json()["status"] == "returned"
+    assert back.json()["status"] == "returned" and back.json()["late_return"]
+    assert client.post(f"{GATE}/lookup", headers=guard, json={"q": qr}).json() == []

@@ -134,6 +134,8 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
               _students = [];
               _today = null;
               _scopeVersion++;
+              _pendingLeaves = 0;
+              Navigator.of(context).popUntil((route) => route.isFirst);
               _requests = [];
               _total = 0;
               _whole = false;
@@ -208,7 +210,8 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
   Future<void> _openStudent(String studentId, bool canWrite) async {
     final api = ref.read(sessionProvider).api;
     try {
-      final s = Map<String, dynamic>.from(await api.get('/students/$studentId'));
+      final s =
+          Map<String, dynamic>.from(await api.get('/students/$studentId'));
       if (!mounted) return;
       await showModalBottomSheet<void>(
         context: context,
@@ -277,6 +280,24 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
                           label: const Text('Unlink phone'),
                           onPressed: () async {
                             try {
+                              final confirmed = await showDialog<bool>(
+                                  context: ctx,
+                                  builder: (dialog) => AlertDialog(
+                                          title:
+                                              const Text('Unlink this phone?'),
+                                          content: Text(
+                                              "Sign out ${s['name']} and require approval for a replacement phone?"),
+                                          actions: [
+                                            TextButton(
+                                                onPressed: () => Navigator.pop(
+                                                    dialog, false),
+                                                child: const Text('Cancel')),
+                                            FilledButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(dialog, true),
+                                                child: const Text('Unlink'))
+                                          ]));
+                              if (confirmed != true || !ctx.mounted) return;
                               await api.post(
                                   '/students/${s['id']}/device/revoke', {});
                               if (ctx.mounted) Navigator.pop(ctx);
@@ -290,8 +311,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
                           },
                         ),
                       OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                            foregroundColor: _rose),
+                        style: OutlinedButton.styleFrom(foregroundColor: _rose),
                         icon: const Icon(Icons.person_remove_outlined),
                         label: const Text('Mark exited'),
                         onPressed: () async {
@@ -374,7 +394,8 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
     } else if (_tab == 1) {
       body = _studentList(canWrite);
     } else if (_tab == 2) {
-      body = WardenLeavesScreen(session.api);
+      body = WardenLeavesScreen(session.api,
+          key: ValueKey(_scopeVersion), onChanged: () => _load());
     } else if (_tab == 3) {
       body = _requestList(canWrite);
     } else {
@@ -384,7 +405,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
 
     return Scaffold(
       backgroundColor: _canvas,
-      extendBody: true,
+      extendBody: false,
       appBar: _tab == 2
           ? null
           : AppBar(
@@ -393,7 +414,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
               elevation: 0,
               centerTitle: true,
               leading: IconButton(
-                icon: const Icon(Icons.refresh_rounded, color: _plum),
+                icon: const Icon(Icons.refresh, color: _plum),
                 tooltip: 'Refresh',
                 onPressed: _load,
               ),
@@ -401,7 +422,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
               actions: [
                 if (session.role != 'warden' || _whole)
                   IconButton(
-                    icon: const Icon(Icons.explore_outlined, color: _plum),
+                    icon: const Icon(Icons.explore, color: _plum),
                     tooltip: 'Pilot survey',
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(
@@ -457,7 +478,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 112),
         children: [
           Text(
-            roleLabel.toUpperCase(),
+            roleLabel,
             style: const TextStyle(
               color: _rose,
               fontSize: 11.5,
@@ -539,8 +560,9 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
                   padding: EdgeInsets.symmetric(vertical: 14),
                   child: Divider(color: Color(0x33ffffff), height: 1),
                 ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
                   children: [
                     _heroStat('Residents', '$_total'),
                     _heroStat('Leave Pending', '$_pendingLeaves'),
@@ -567,7 +589,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
             physics: const NeverScrollableScrollPhysics(),
             crossAxisSpacing: 12,
             mainAxisSpacing: 12,
-            childAspectRatio: 1.4,
+            mainAxisExtent: 96 + MediaQuery.textScalerOf(context).scale(50),
             children: [
               _ActionCard(
                 icon: Icons.assignment_turned_in_outlined,
@@ -578,7 +600,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
               ),
               _ActionCard(
                 icon: Icons.fact_check_outlined,
-                title: 'Room Rounds',
+                title: canWrite ? 'Start room rounds' : 'View room rounds',
                 subtitle: 'Roll call & attendance',
                 color: const Color(0xff147a4d),
                 onTap: () => setState(() => _tab = 4),
@@ -754,8 +776,7 @@ class _WardenHomeState extends ConsumerState<WardenHome> {
                           child: Text(t('reject'))),
                       const SizedBox(width: 8),
                       FilledButton(
-                          style:
-                              FilledButton.styleFrom(backgroundColor: _plum),
+                          style: FilledButton.styleFrom(backgroundColor: _plum),
                           onPressed: () => _decide(r, true),
                           child: Text(t('approve'))),
                     ],
@@ -859,7 +880,7 @@ class _WardenFooter extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: Container(
-          height: 64,
+          height: 46 + MediaQuery.textScalerOf(context).scale(16),
           padding: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(
             color: Colors.white,

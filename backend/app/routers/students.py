@@ -30,6 +30,8 @@ from ..models import (
     EmailChange,
     Guardian,
     Hostel,
+    LeaveEvent,
+    LeaveRequest,
     PlacementEvent,
     RefreshToken,
     Room,
@@ -92,6 +94,7 @@ def _student_out(s: Student, bound: bool, a: Allocation | None, floor: int | Non
         id=s.user_id,
         name=u.name,
         roll_number=s.roll_number,
+        hostel_member_id=s.hostel_member_id,
         email=u.email,
         phone=u.phone,
         hostel_id=s.hostel_id,
@@ -119,6 +122,15 @@ def _get_scoped(db: Session, user: User, student_id: uuid.UUID) -> Student:
     return s
 
 
+def member_id(value):
+    if not value:
+        return None
+    value = value.strip()
+    if not value or not value.isprintable() or not value.isascii():
+        raise err(422, "INVALID_ID", "Use a printable Hostel ID.")
+    return value.upper()
+
+
 def _create(db: Session, data: StudentIn) -> Student:
     roll = data.roll_number.strip().upper()
     email = data.email.lower()
@@ -135,6 +147,7 @@ def _create(db: Session, data: StudentIn) -> Student:
     student = Student(
         user_id=user.id,
         roll_number=roll,
+        hostel_member_id=member_id(data.hostel_member_id),
         hostel_id=data.hostel_id,
         block=data.block,
         room=data.room,
@@ -195,6 +208,7 @@ def list_students(
         term = q.strip()
         query = query.where(
             or_(
+                Student.hostel_member_id.icontains(term, autoescape=True),
                 User.name.icontains(term, autoescape=True),
                 Student.roll_number.icontains(term, autoescape=True),
                 Student.room.icontains(term, autoescape=True),
@@ -250,7 +264,7 @@ def import_template(_: User = Depends(require_roles(*WRITE_ROLES))):
     wb = Workbook()
     ws = wb.active
     ws.title = "students"
-    ws.append([*IMPORT_COLUMNS, "bed"])
+    ws.append([*IMPORT_COLUMNS, "bed", "hostel_member_id"])
     ws.append(
         [
             "21CS001",
@@ -349,11 +363,13 @@ def import_students(
     rows = iter(data)
     header = [(_cell(c) or "").lower() for c in next(rows, [])]
     missing = [c for c in IMPORT_COLUMNS if c not in header]
-    if any(header.count(c) > 1 for c in [*IMPORT_COLUMNS, "bed"]):
+    if any(header.count(c) > 1 for c in [*IMPORT_COLUMNS, "bed", "hostel_member_id"]):
         raise err(400, "BAD_HEADER", "Duplicate columns.")
     if missing:
         raise err(400, "BAD_HEADER", "Missing columns: " + ", ".join(missing))
     col = {name: header.index(name) for name in IMPORT_COLUMNS}
+    if "hostel_member_id" in header:
+        col["hostel_member_id"] = header.index("hostel_member_id")
     if "bed" in header:
         col["bed"] = header.index("bed")
     allowed = allowed_hostel_ids(user, db)
@@ -387,6 +403,7 @@ def import_students(
                 raise ValueError("Bed must be a whole number from 1 to 500.")
             data = StudentIn(
                 bed=int(bed) if bed else None,
+                hostel_member_id=_cell(get("hostel_member_id")) if "hostel_member_id" in col else None,
                 name=_cell(get("name")) or "",
                 roll_number=_cell(get("roll_number")) or "",
                 email=_cell(get("email")) or "",
@@ -483,7 +500,6 @@ def update_own_profile(
     db: Session = Depends(get_db),
 ):
     allowed_fields = {
-        "hostel_member_id",
         "phone",
         "personal_email",
         "date_of_birth",
@@ -491,8 +507,6 @@ def update_own_profile(
         "department",
         "branch",
         "section",
-        "parent_name",
-        "parent_phone",
     }
     extra = set(body.keys()) - allowed_fields
     if extra:
@@ -507,26 +521,15 @@ def update_own_profile(
     def _clean(val, limit):
         if val is None:
             return None
-        text_val = str(val).strip()
+        if not isinstance(val, str):
+            raise err(422, "INVALID_FIELD", "Use a text value.")
+        text_val = val.strip()
         if not text_val:
             return None
         if len(text_val) > limit or not text_val.isprintable():
             raise err(400, "INVALID_FIELD", "Invalid profile value.")
         return text_val
 
-    if "hostel_member_id" in body:
-        hid = _clean(body["hostel_member_id"], 30)
-        if hid:
-            hid = hid.upper()
-            clash = db.scalar(
-                select(Student.user_id).where(
-                    func.upper(Student.hostel_member_id) == hid,
-                    Student.user_id != user.id,
-                )
-            )
-            if clash:
-                raise err(409, "HOSTEL_ID_EXISTS", "This Hostel ID is already registered.")
-        s.hostel_member_id = hid
     if "phone" in body:
         user.phone = _clean(body["phone"], 20)
     if "personal_email" in body:
@@ -538,6 +541,8 @@ def update_own_profile(
         raw_dob = _clean(body["date_of_birth"], 10)
         try:
             s.date_of_birth = date.fromisoformat(raw_dob) if raw_dob else None
+            if s.date_of_birth and s.date_of_birth >= date.today():
+                raise ValueError
         except ValueError:
             raise err(400, "INVALID_DOB", "Use YYYY-MM-DD for date of birth.") from None
     if "academic_year" in body:
@@ -548,11 +553,6 @@ def update_own_profile(
         s.branch = _clean(body["branch"], 80)
     if "section" in body:
         s.section = _clean(body["section"], 20)
-    if "parent_name" in body:
-        s.parent_name = _clean(body["parent_name"], 120)
-    if "parent_phone" in body:
-        s.parent_phone = _clean(body["parent_phone"], 20)
-
     audit(
         db,
         request,
@@ -718,6 +718,8 @@ def update_student(
 ):
     s = _get_scoped(db, user, student_id)
     changes = body.model_dump(exclude_unset=True)
+    if "hostel_member_id" in changes:
+        changes["hostel_member_id"] = member_id(changes["hostel_member_id"])
     if {"block", "room"} & changes.keys():
         housing.active(db, s.hostel_id)
         if housing.managed(db, s.hostel_id) or s.left_on:
@@ -730,6 +732,11 @@ def update_student(
         raise err(403, "EMAIL_VERIFICATION", "Use verified email change.")
     if "name" in changes and not (changes["name"] or "").strip():
         raise err(400, "INVALID_NAME", "Name required.")
+    if any(
+        k in changes and changes[k] != getattr(s, k)
+        for k in ("parent_name", "parent_phone", "hostel_member_id", "block")
+    ):
+        cancel_unused_passes(db, s.user_id, user)
     if any(k in changes and changes[k] != getattr(s, k) for k in ("parent_name", "parent_phone")):
         clear_guardian(db, s.user_id, request, user)
     before = {}
@@ -749,6 +756,27 @@ def update_student(
     )
     db.commit()
     return _out(db, s)
+
+
+def cancel_unused_passes(db, sid, actor):
+    for leave in db.scalars(
+        select(LeaveRequest)
+        .where(LeaveRequest.student_id == sid, LeaveRequest.status.in_(("approved", "pending")))
+        .order_by(LeaveRequest.id)
+        .with_for_update()
+    ):
+        leave.status = "cancelled"
+        leave.pass_hash = None
+        leave.revision += 1
+        db.add(
+            LeaveEvent(
+                request_id=leave.id,
+                event="cancelled",
+                actor_id=actor.id,
+                actor_role=actor.role,
+                note="Resident details changed. Reapply with current information.",
+            )
+        )
 
 
 def clear_guardian(db, student_id, request, actor):
@@ -789,6 +817,7 @@ def transfer_student(
     before = housing.position(db, s)
     housing.release(db, s)
     clear_identity(db, s, leaving=True)
+    cancel_unused_passes(db, s.user_id, user)
     invalidate(db, s.user_id)
     s.hostel_id, s.block, s.room = body.hostel_id, body.block, body.room
     db.flush()
@@ -824,6 +853,7 @@ def exit_student(
         housing.release(db, s)
         clear_identity(db, s, leaving=True)
         clear_guardian(db, s.user_id, request, user)
+        cancel_unused_passes(db, s.user_id, user)
         s.left_on = date.today()
         _revoke_device_and_sessions(db, s.user_id)
         audit(

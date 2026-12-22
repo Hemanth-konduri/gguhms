@@ -4,7 +4,7 @@
 <dict>
     <key>FirebaseMessagingAutoInitEnabled</key><false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Take three photos for an optional identity check after consent.</string>
+	<string>Scan a student gate pass or take photos for an optional identity check after consent.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

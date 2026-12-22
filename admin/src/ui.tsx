@@ -58,6 +58,7 @@ export const nameOf = (role: string) =>
   ({
     super_admin: "Super admin",
     chief_warden: "Chief warden",
+    gate_security: "Gate security",
     warden: "Warden",
   })[role] ?? role;
 export const message = (e: unknown) =>
@@ -66,6 +67,7 @@ export const message = (e: unknown) =>
     : "Could not reach the server. Check your connection.";
 export const date = (v: string) =>
   new Date(v).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
     day: "numeric",
     month: "short",
     year: "numeric",

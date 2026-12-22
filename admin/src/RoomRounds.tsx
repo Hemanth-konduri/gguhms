@@ -8,6 +8,8 @@ type Bed = {
   bed: number;
   name: string;
   roll_number: string;
+  approved_leave?: boolean;
+  hostel_member_id?: string | null;
   student_id: string;
   status: string;
   revision: number;
@@ -79,7 +81,7 @@ export function RoomRounds({ call, range }: { call: string; range: string }) {
       b.revision === selected.revision &&
       b.nonce === selected.nonce,
   );
-  const available = current ? outstanding(current).filter((b) => !b.nonce) : [];
+  const available = current ? outstanding(current).filter((b) => !b.nonce && !b.approved_leave) : [];
   const choose = (r: Room) => {
     level(r.floor);
     select(r.id);
@@ -253,7 +255,8 @@ export function RoomRounds({ call, range }: { call: string; range: string }) {
                           {b ? (
                             <>
                               <strong>{b.name}</strong>
-                              <small>{b.roll_number}</small>
+                              <small>{b.hostel_member_id || b.roll_number}</small>
+                              {b.approved_leave && !b.revision && <small>Approved leave</small>}
                               <b>{b.nonce ? "Check ID" : b.status}</b>
                               <small>{b.source}</small>
                             </>
@@ -297,7 +300,7 @@ export function RoomRounds({ call, range }: { call: string; range: string }) {
                             />
                           )}
                           <div className="row">
-                            {["present", "absent"]
+                            {(bed.approved_leave ? ["present", "absent", "leave"] : ["present", "absent"])
                               .filter((s) => s !== bed.status)
                               .map((s) => (
                                 <button

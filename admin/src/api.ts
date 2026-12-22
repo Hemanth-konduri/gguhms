@@ -21,7 +21,7 @@ export type Student = {
   floor:number|null; bed:number|null; assignment_id:string|null;
   id: string; name: string; roll_number: string; email: string | null; phone: string | null;
   hostel_id: string; block: string | null; room: string | null; date_of_birth: string | null;
-  parent_name: string | null; parent_phone: string | null; marking_mode: string;
+  hostel_member_id: string | null; parent_name: string | null; parent_phone: string | null; marking_mode: string;
   joined_on: string; left_on: string | null; device_bound: boolean;
 };
 export type StudentDeviceHistory = {

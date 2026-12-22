@@ -12,7 +12,7 @@ import hashlib
 import hmac
 import secrets
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..deps import audit, err, require_roles, scope
-from ..lifecycle import throttle
+from ..lifecycle import lock_user, throttle
 from ..models import (
     STAFF_ROLES,
     Block,
@@ -39,6 +39,7 @@ from ..models import (
     now,
 )
 
+IST = timezone(timedelta(hours=5, minutes=30))
 router = APIRouter(prefix="/leaves", tags=["leaves"])
 
 
@@ -97,11 +98,11 @@ def _student_matches_window(window: OutingWindow, student: Student, hostel: Host
     return window.category is not None and window.category == hostel.category
 
 
-def _window_stats(db: Session, window_id: uuid.UUID, stamp: datetime) -> dict:
+def _window_stats(db: Session, window_id: uuid.UUID, stamp: datetime, user: User) -> dict:
     rows = list(
         db.execute(
             select(LeaveRequest.status, LeaveRequest.late_return, LeaveRequest.expected_return_at).where(
-                LeaveRequest.outing_window_id == window_id
+                LeaveRequest.outing_window_id == window_id, scope(user, db).predicate(LeaveRequest)
             )
         )
     )
@@ -147,7 +148,7 @@ def _window_out(db: Session, w: OutingWindow, user: User, stamp: datetime, inclu
         "created_at": w.created_at,
     }
     if include_stats:
-        payload["stats"] = _window_stats(db, w.id, stamp)
+        payload["stats"] = _window_stats(db, w.id, stamp, user)
     return payload
 
 
@@ -213,7 +214,6 @@ class OutingPatchIn(Strict):
     starts_at: AwareDatetime | None = None
     ends_at: AwareDatetime | None = None
     release_at: AwareDatetime | None = None
-    repeat_weekly: bool | None = None
     status: Literal["scheduled", "cancelled"] | None = None
     note: str | None = Field(default=None, max_length=240)
 
@@ -223,10 +223,16 @@ class OutingPatchIn(Strict):
         return _clean_text(v)
 
 
+class ProposedTimes(Strict):
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+    release_at: AwareDatetime
+
+
 class OutingChangeRequestIn(Strict):
     request_type: Literal["edit", "cancel"]
     reason: str = Field(min_length=1, max_length=240)
-    proposed_changes: dict | None = None
+    proposed_changes: ProposedTimes | None = None
 
     @field_validator("reason")
     @classmethod
@@ -238,7 +244,7 @@ class OutingChangeRequestIn(Strict):
 
 
 class OutingChangeDecisionIn(Strict):
-    approve: bool
+    approve: bool = Field(strict=True)
     note: str | None = Field(default=None, max_length=240)
 
     @field_validator("note")
@@ -276,7 +282,7 @@ class CancelIn(Strict):
 
 class ParentVerifyIn(Strict):
     expected_revision: int = Field(ge=1, strict=True)
-    verified: bool
+    verified: bool = Field(strict=True)
     note: str | None = Field(default=None, max_length=240)
 
     @field_validator("note")
@@ -287,7 +293,7 @@ class ParentVerifyIn(Strict):
 
 class LeaveDecisionIn(Strict):
     expected_revision: int = Field(ge=1, strict=True)
-    approve: bool
+    approve: bool = Field(strict=True)
     note: str | None = Field(default=None, max_length=240)
 
     @field_validator("note")
@@ -297,6 +303,66 @@ class LeaveDecisionIn(Strict):
 
 
 # ---- Outing Windows ----------------------------------------------------------
+
+
+def visible_window(db, user):
+    access = scope(user, db)
+    if access.unrestricted:
+        return True
+    ids = access.visible()
+    cats = select(Hostel.category).where(Hostel.id.in_(ids))
+    if user.role == "chief_warden":
+        cats = select(ChiefCategory.category).where(ChiefCategory.chief_id == user.id)
+    return or_(
+        access.predicate(OutingWindow),
+        OutingWindow.hostel_id.in_(ids) & OutingWindow.block.is_(None),
+        OutingWindow.hostel_id.is_(None) & OutingWindow.category.in_(cats),
+    )
+
+
+def cancel_unused(db, window, actor):
+    for leave in db.scalars(
+        select(LeaveRequest)
+        .where(LeaveRequest.outing_window_id == window.id, LeaveRequest.status.in_(("pending", "approved")))
+        .order_by(LeaveRequest.id)
+        .with_for_update()
+    ):
+        leave.status = "cancelled"
+        leave.revision += 1
+        leave.pass_hash = None
+        _log_event(db, leave.id, "cancelled", actor, "Outing cancelled")
+
+
+def eligible(db, leave, stamp):
+    student = db.get(Student, leave.student_id, populate_existing=True)
+    person = db.get(User, leave.student_id, populate_existing=True)
+    hostel = db.get(Hostel, leave.hostel_id)
+    if (
+        not student
+        or student.left_on
+        or person.status != "active"
+        or not hostel.active
+        or student.hostel_id != leave.hostel_id
+        or student.block != leave.block
+        or student.hostel_member_id != leave.hostel_member_id
+        or leave.expected_return_at <= stamp
+    ):
+        raise err(409, "STALE_PASS", "Review this student's current placement and pass dates.")
+    phone = (student.parent_phone or "").strip()
+    if not 7 <= sum(char in "0123456789" for char in phone) <= 15 or any(
+        char not in "0123456789+()- " for char in phone
+    ):
+        raise err(409, "GUARDIAN_REQUIRED", "Ask hostel staff to register a valid guardian number first.")
+    if leave.outing_window_id:
+        window = db.get(OutingWindow, leave.outing_window_id)
+        if (
+            not window
+            or not _student_matches_window(window, student, hostel)
+            or window.release_at > stamp
+            or leave.departure_at < window.starts_at
+            or leave.expected_return_at > window.ends_at
+        ):
+            raise err(409, "INVALID_OUTING", "This outing is no longer available.")
 
 
 @router.get("/outings")
@@ -333,31 +399,7 @@ def list_outing_windows(
     q = select(OutingWindow).order_by(OutingWindow.outing_date.desc(), OutingWindow.starts_at.desc())
     if status:
         q = q.where(OutingWindow.status == status)
-    if user.role == "chief_warden":
-        cats = set(
-            db.scalars(select(ChiefCategory.category).where(ChiefCategory.chief_id == user.id))
-        )
-        hostel_ids = set(db.scalars(select(Hostel.id).where(Hostel.category.in_(cats)))) if cats else set()
-        q = q.where(
-            or_(
-                OutingWindow.category.in_(cats),
-                OutingWindow.hostel_id.in_(hostel_ids),
-            )
-        )
-    elif user.role == "warden":
-        s = scope(user, db)
-        allowed = s.visible() or frozenset()
-        cats = (
-            set(db.scalars(select(Hostel.category).where(Hostel.id.in_(allowed))))
-            if allowed
-            else set()
-        )
-        q = q.where(
-            or_(
-                OutingWindow.hostel_id.in_(allowed),
-                (OutingWindow.hostel_id.is_(None)) & OutingWindow.category.in_(cats),
-            )
-        )
+    q = q.where(visible_window(db, user))
     return [_window_out(db, w, user, stamp, include_stats=True) for w in db.scalars(q)]
 
 
@@ -372,7 +414,13 @@ def create_outing_window(
     starts_at = _to_utc(body.starts_at)
     ends_at = _to_utc(body.ends_at)
     release_at = _to_utc(body.release_at) or stamp
-    if ends_at <= starts_at or release_at > starts_at:
+    dates = [body.outing_date + timedelta(weeks=i) for i in range(4 if body.repeat_weekly else 1)]
+    if (
+        ends_at <= stamp
+        or starts_at.astimezone(IST).date() != body.outing_date
+        or ends_at <= starts_at
+        or release_at > starts_at
+    ):
         raise err(400, "INVALID_WINDOW", "Ensure return is after departure and release is before departure.")
 
     category = body.category
@@ -391,7 +439,7 @@ def create_outing_window(
         chief_exists = db.scalar(
             select(OutingWindow.id).where(
                 OutingWindow.status == "scheduled",
-                OutingWindow.outing_date == body.outing_date,
+                OutingWindow.outing_date.in_(dates),
                 OutingWindow.hostel_id.is_(None),
                 OutingWindow.category == hostel.category,
                 OutingWindow.created_by_role.in_(("chief_warden", "super_admin")),
@@ -423,8 +471,14 @@ def create_outing_window(
                 raise err(400, "HOSTEL_UNKNOWN", "Hostel not found.")
             category = hostel.category
 
+    if block and not hostel_id:
+        raise err(422, "INVALID_SCOPE", "Select the hostel for this block.")
+    if hostel_id and not hostel.active:
+        raise err(409, "HOSTEL_INACTIVE", "Select an active hostel.")
     if block and hostel_id:
-        blk = db.scalar(select(Block.id).where(Block.hostel_id == hostel_id, Block.code == block))
+        blk = db.scalar(
+            select(Block.id).where(Block.hostel_id == hostel_id, Block.code == block, Block.active)
+        )
         if not blk:
             raise err(400, "BLOCK_UNKNOWN", "Block not found in this hostel.")
 
@@ -445,11 +499,39 @@ def create_outing_window(
         created_at=stamp,
     )
     db.add(window)
+    for day in dates[1:]:
+        offset = day - body.outing_date
+        extra = OutingWindow(
+            category=category,
+            hostel_id=hostel_id,
+            block=block,
+            outing_date=day,
+            starts_at=starts_at + offset,
+            ends_at=ends_at + offset,
+            release_at=release_at + offset,
+            repeat_weekly=True,
+            created_by=user.id,
+            created_by_role=user.role,
+            note=body.note,
+            id=uuid.uuid4(),
+        )
+        db.add(extra)
+        audit(
+            db,
+            request,
+            user,
+            "outing.created",
+            "outing_window",
+            extra.id,
+            after={"outing_date": str(day), "repeat_weekly": True},
+        )
     try:
         db.flush()
     except IntegrityError:
         db.rollback()
-        raise err(409, "DUPLICATE_OUTING", "An outing window already exists for this scope and date.") from None
+        raise err(
+            409, "DUPLICATE_OUTING", "An outing window already exists for this scope and date."
+        ) from None
     audit(
         db,
         request,
@@ -457,7 +539,11 @@ def create_outing_window(
         "outing.created",
         "outing_window",
         window.id,
-        after={"outing_date": str(window.outing_date), "category": category, "repeat_weekly": window.repeat_weekly},
+        after={
+            "outing_date": str(window.outing_date),
+            "category": category,
+            "repeat_weekly": window.repeat_weekly,
+        },
     )
     db.commit()
     return _window_out(db, window, user, stamp)
@@ -490,16 +576,37 @@ def update_outing_window(
         allowed_cats = set(
             db.scalars(select(ChiefCategory.category).where(ChiefCategory.chief_id == user.id))
         )
-        if window.category not in allowed_cats:
+        if window.category not in allowed_cats or not db.scalar(
+            select(OutingWindow.id).where(OutingWindow.id == window.id, visible_window(db, user))
+        ):
             raise err(403, "FORBIDDEN_CATEGORY", "This outing is outside your assigned category.")
 
     changes = body.model_dump(exclude_unset=True, exclude={"expected_revision"})
+    if (
+        window.status != "scheduled"
+        or not changes
+        or any(v is None and k != "note" for k, v in changes.items())
+    ):
+        raise err(422, "INVALID_CHANGE", "Only scheduled windows can be changed. Supply valid values.")
+    if changes.get("status") == "cancelled":
+        cancel_unused(db, window, user)
+    elif changes.keys() & {"starts_at", "ends_at", "release_at"} and db.scalar(
+        select(LeaveRequest.id).where(
+            LeaveRequest.outing_window_id == window.id,
+            LeaveRequest.status.in_(("pending", "approved", "out")),
+        )
+    ):
+        raise err(409, "ACTIVE_REQUESTS", "This outing has requests. Cancel and reschedule instead.")
     for key in ("starts_at", "ends_at", "release_at"):
         if key in changes and changes[key] is not None:
             changes[key] = _to_utc(changes[key])
     for key, value in changes.items():
         setattr(window, key, value)
-    if window.ends_at <= window.starts_at or window.release_at > window.starts_at:
+    if (
+        window.ends_at <= window.starts_at
+        or window.release_at > window.starts_at
+        or (window.status == "scheduled" and window.starts_at.astimezone(IST).date() != window.outing_date)
+    ):
         raise err(400, "INVALID_WINDOW", "Ensure return is after departure and release is before departure.")
     window.revision += 1
     audit(
@@ -526,17 +633,33 @@ def request_outing_change(
     window = db.get(OutingWindow, window_id)
     if not window:
         raise err(404, "NOT_FOUND", "Outing window not found.")
+    if not db.scalar(select(OutingWindow.id).where(OutingWindow.id == window_id, visible_window(db, user))):
+        raise err(403, "FORBIDDEN", "This outing is outside your assignment.")
+    if window.status != "scheduled" or window.created_by_role not in ("chief_warden", "super_admin"):
+        raise err(409, "INVALID_WINDOW", "Choose a scheduled Chief Warden or Super Admin outing.")
+    if (body.request_type == "edit") != bool(body.proposed_changes):
+        raise err(422, "INVALID_PROPOSAL", "Provide proposed times for an edit only.")
+    proposal = body.proposed_changes.model_dump(mode="json") if body.proposed_changes else {}
+    proposal["expected_revision"] = window.revision
     req = OutingChangeRequest(
         window_id=window.id,
         requested_by=user.id,
         request_type=body.request_type,
         reason=body.reason,
-        proposed_changes=body.proposed_changes,
+        proposed_changes=proposal,
         status="pending",
         created_at=now(),
     )
     db.add(req)
-    audit(db, request, user, "outing.change_requested", "outing_window", window.id, after={"type": body.request_type})
+    audit(
+        db,
+        request,
+        user,
+        "outing.change_requested",
+        "outing_window",
+        window.id,
+        after={"type": body.request_type},
+    )
     db.commit()
     return {"id": req.id, "window_id": req.window_id, "status": req.status, "request_type": req.request_type}
 
@@ -555,13 +678,15 @@ def list_outing_change_requests(
     if status:
         q = q.where(OutingChangeRequest.status == status)
     if user.role == "warden":
-        q = q.where(OutingChangeRequest.requested_by == user.id)
+        q = q.join(OutingWindow, OutingWindow.id == OutingChangeRequest.window_id).where(
+            OutingChangeRequest.requested_by == user.id, visible_window(db, user)
+        )
     elif user.role == "chief_warden":
         allowed_cats = set(
             db.scalars(select(ChiefCategory.category).where(ChiefCategory.chief_id == user.id))
         )
         q = q.join(OutingWindow, OutingWindow.id == OutingChangeRequest.window_id).where(
-            OutingWindow.category.in_(allowed_cats)
+            OutingWindow.category.in_(allowed_cats), visible_window(db, user)
         )
     return [
         {
@@ -598,13 +723,49 @@ def decide_outing_change(
         allowed_cats = set(
             db.scalars(select(ChiefCategory.category).where(ChiefCategory.chief_id == user.id))
         )
-        if not window or window.category not in allowed_cats:
+        if (
+            not window
+            or window.category not in allowed_cats
+            or not db.scalar(
+                select(OutingWindow.id).where(OutingWindow.id == window.id, visible_window(db, user))
+            )
+        ):
             raise err(403, "FORBIDDEN_CATEGORY", "Outside your assigned category.")
+    if body.approve:
+        if (
+            not window
+            or window.status != "scheduled"
+            or (req.proposed_changes or {}).get("expected_revision") != window.revision
+        ):
+            raise err(409, "STALE_WINDOW", "The outing changed. Request a fresh review.")
+        if req.request_type == "edit":
+            if db.scalar(
+                select(LeaveRequest.id).where(
+                    LeaveRequest.outing_window_id == window.id,
+                    LeaveRequest.status.in_(("pending", "approved", "out")),
+                )
+            ):
+                raise err(
+                    409, "ACTIVE_REQUESTS", "Cancel and reschedule an outing that already has requests."
+                )
+            proposed = req.proposed_changes
+            start, end, release = [
+                datetime.fromisoformat(proposed[key]) for key in ("starts_at", "ends_at", "release_at")
+            ]
+            if (
+                not release <= start < end
+                or end <= now()
+                or start.astimezone(IST).date() != window.outing_date
+            ):
+                raise err(422, "INVALID_TIMES", "Check the outing date and proposed times.")
+            window.starts_at, window.ends_at, window.release_at = start, end, release
+            window.revision += 1
     req.status = "approved" if body.approve else "rejected"
     req.decided_by = user.id
     req.decided_at = now()
     req.decision_note = body.note
     if body.approve and window and req.request_type == "cancel":
+        cancel_unused(db, window, user)
         window.status = "cancelled"
         window.revision += 1
     audit(db, request, user, f"outing.change_{req.status}", "outing_window", req.window_id)
@@ -626,20 +787,21 @@ def submit_leave_request(
     stamp = now()
     dep = _to_utc(body.departure_at)
     ret = _to_utc(body.expected_return_at)
-    if ret <= dep:
+    if dep < stamp or ret <= dep:
         raise err(400, "INVALID_PERIOD", "Expected return must be after departure.")
 
-    student = db.get(Student, user.id)
+    lock_user(db, user.id)
+    student = db.get(Student, user.id, populate_existing=True)
     if not student or student.left_on is not None:
         raise err(403, "INACTIVE_STUDENT", "Active student record required.")
     hostel = db.get(Hostel, student.hostel_id)
-    if not hostel:
-        raise err(400, "HOSTEL_UNKNOWN", "Student hostel not found.")
+    if not hostel or not hostel.active:
+        raise err(400, "HOSTEL_UNKNOWN", "Active student hostel required.")
 
     if body.kind == "outing":
         if not body.outing_window_id:
             raise err(400, "OUTING_WINDOW_REQUIRED", "Select a released outing window.")
-        window = db.get(OutingWindow, body.outing_window_id)
+        window = db.get(OutingWindow, body.outing_window_id, with_for_update={"read": True})
         if not window or window.release_at > stamp or not _student_matches_window(window, student, hostel):
             raise err(403, "OUTING_NOT_AVAILABLE", "This outing window is not available for your hostel.")
         if dep < window.starts_at or ret > window.ends_at:
@@ -656,6 +818,15 @@ def submit_leave_request(
     elif body.outing_window_id is not None:
         raise err(400, "INVALID_WINDOW", "Home leave must not reference an outing window.")
 
+    if db.scalar(
+        select(LeaveRequest.id).where(
+            LeaveRequest.student_id == user.id,
+            LeaveRequest.status.in_(("pending", "approved", "out")),
+            LeaveRequest.departure_at < ret,
+            LeaveRequest.expected_return_at > dep,
+        )
+    ):
+        raise err(409, "OVERLAP", "An existing request overlaps these dates.")
     leave = LeaveRequest(
         pass_code=_pass_code(body.kind, stamp),
         student_id=student.user_id,
@@ -715,9 +886,13 @@ def get_leave_qr(
     leave = db.get(LeaveRequest, req_id)
     if not leave or leave.student_id != user.id:
         raise err(404, "NOT_FOUND", "Leave request not found.")
+    if leave.status == "approved":
+        eligible(db, leave, now())
     if leave.status not in ("approved", "out"):
         raise err(409, "PASS_NOT_ACTIVE", "QR gate pass is only available for approved or active passes.")
     token = _qr_token(leave.id, leave.pass_code)
+    if not leave.pass_hash or not hmac.compare_digest(leave.pass_hash, _hash_token(token)):
+        raise err(409, "PASS_EXPIRED", "Ask the warden to review this pass.")
     return {
         "pass_code": leave.pass_code,
         "hostel_member_id": leave.hostel_member_id,
@@ -754,7 +929,8 @@ def cancel_my_leave(
 @router.get("/requests")
 def list_leave_requests(
     kind: Literal["home_leave", "outing"] | None = None,
-    status: Literal["pending", "approved", "rejected", "cancelled", "out", "returned", "overdue"] | None = None,
+    status: Literal["pending", "approved", "rejected", "cancelled", "out", "returned", "overdue"]
+    | None = None,
     outing_window_id: uuid.UUID | None = None,
     q: str = Query("", max_length=100),
     offset: int = Query(0, ge=0),
@@ -764,7 +940,9 @@ def list_leave_requests(
 ):
     stamp = now()
     query = (
-        select(LeaveRequest, User.name.label("student_name"))
+        select(LeaveRequest, User.name.label("student_name"), Student.parent_phone)
+        .join(Student, Student.user_id == LeaveRequest.student_id)
+        .where(scope(user, db).predicate(Student))
         .join(User, User.id == LeaveRequest.student_id)
         .where(scope(user, db).predicate(LeaveRequest))
     )
@@ -789,7 +967,13 @@ def list_leave_requests(
     rows = db.execute(
         query.order_by(LeaveRequest.created_at.desc(), LeaveRequest.id).limit(limit).offset(offset)
     )
-    return {"total": total, "items": [_leave_out(r, name, stamp) for r, name in rows]}
+    return {
+        "total": total,
+        "items": [
+            dict(_leave_out(r, name, stamp), parent_phone=phone if r.status == "pending" else None)
+            for r, name, phone in rows
+        ],
+    }
 
 
 @router.post("/requests/{req_id}/parent-verify")
@@ -808,11 +992,15 @@ def verify_parent(
         raise err(409, "STALE_REQUEST", "Request changed. Refresh and try again.")
     if leave.status != "pending":
         raise err(409, "ALREADY_DECIDED", "Parent verification applies only to pending requests.")
+    if body.verified:
+        eligible(db, leave, now())
     leave.parent_verified = body.verified
     leave.parent_verified_by = user.id
     leave.parent_verified_at = now()
     leave.revision += 1
-    _log_event(db, leave.id, "parent_verified_yes" if body.verified else "parent_verified_no", user, body.note)
+    _log_event(
+        db, leave.id, "parent_verified_yes" if body.verified else "parent_verified_no", user, body.note
+    )
     audit(
         db,
         request,
@@ -852,6 +1040,7 @@ def decide_leave(
                 "PARENT_VERIFICATION_REQUIRED",
                 "Parent call verification is required before approving home leave or outing.",
             )
+        eligible(db, leave, stamp)
         token = _qr_token(leave.id, leave.pass_code)
         leave.pass_hash = _hash_token(token)
         leave.status = "approved"

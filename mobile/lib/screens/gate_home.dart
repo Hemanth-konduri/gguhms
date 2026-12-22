@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:mobile_scanner/mobile_scanner.dart';
 import '../api.dart';
 import '../session.dart';
 
@@ -20,6 +21,7 @@ class GateHome extends ConsumerStatefulWidget {
 class _GateHomeState extends ConsumerState<GateHome> {
   int _tab = 0;
   final _search = TextEditingController();
+  String _signed = "";
   List<dynamic> _matches = [];
   List<dynamic> _out = [];
   List<dynamic> _ready = [];
@@ -54,9 +56,44 @@ class _GateHomeState extends ConsumerState<GateHome> {
     }
   }
 
+  Future<void> _camera() async {
+    bool captured = false;
+    final token = await Navigator.of(context).push<String>(MaterialPageRoute(
+        builder: (ctx) => Scaffold(
+            appBar: AppBar(title: const Text('Scan a gate pass')),
+            body: MobileScanner(
+                errorBuilder: (_, error) => const Center(
+                    child: Text(
+                        'Camera unavailable. Go back and verify the physical ID instead.')),
+                onDetect: (capture) {
+                  if (captured ||
+                      !ctx.mounted ||
+                      ModalRoute.of(ctx)?.isCurrent != true) return;
+                  for (final code in capture.barcodes) {
+                    final value = code.rawValue;
+                    if (value != null &&
+                        RegExp(r'^(HL|OT)-[0-9]{6}-[A-F0-9]{8}\.[0-9a-f]{32}$')
+                            .hasMatch(value)) {
+                      captured = true;
+                      Navigator.pop(ctx, value);
+                      return;
+                    }
+                  }
+                }))));
+    if (!mounted || token == null) return;
+    _search.text = token;
+    await _lookup();
+  }
+
+  String _ist(String value) =>
+      '${DateTime.parse(value).toUtc().add(const Duration(hours: 5, minutes: 30)).toString().substring(0, 16)} IST';
+
   Future<void> _lookup() async {
     final q = _search.text.trim();
-    if (q.isEmpty) return;
+    if (q.isEmpty || _busy) return;
+    _matches = [];
+    _signed = "";
+    _search.clear();
     setState(() {
       _busy = true;
       _error = null;
@@ -66,10 +103,12 @@ class _GateHomeState extends ConsumerState<GateHome> {
       final rows = await ref
           .read(sessionProvider)
           .api
-          .get('/gate/lookup?q=${Uri.encodeQueryComponent(q)}') as List<dynamic>;
+          .post('/gate/lookup', {'q': q}) as List<dynamic>;
       if (!mounted) return;
       setState(() {
         _matches = rows;
+        if (rows.isNotEmpty && q.startsWith("${rows.first['pass_code']}."))
+          _signed = q;
         if (rows.isEmpty) _error = 'No matching gate pass found.';
       });
     } on ApiException catch (e) {
@@ -80,6 +119,23 @@ class _GateHomeState extends ConsumerState<GateHome> {
   }
 
   Future<void> _scan(Map<String, dynamic> p, String action) async {
+    final token = _signed;
+    final signed = _tab == 0 && token.startsWith("${p['pass_code']}.");
+    final approve = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+                title: Text(action == 'checkout' ? 'Check out?' : 'Check in?'),
+                content: Text(
+                    "${p['student_name']} · ${p['roll_number']}\n${signed ? 'Verify the signed pass.' : 'Confirm you checked the physical university ID.'}"),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Confirm'))
+                ]));
+    if (!mounted || approve != true) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -87,8 +143,11 @@ class _GateHomeState extends ConsumerState<GateHome> {
     });
     try {
       final body = <String, dynamic>{'expected_revision': p['revision']};
-      final q = _search.text.trim();
-      if (q.contains('.')) body['qr_token'] = q;
+      if (signed) {
+        body['qr_token'] = token;
+      } else {
+        body['checked_id'] = true;
+      }
       final updated = Map<String, dynamic>.from(
         await ref
             .read(sessionProvider)
@@ -97,9 +156,9 @@ class _GateHomeState extends ConsumerState<GateHome> {
       );
       if (!mounted) return;
       setState(() {
-        _matches = _matches
-            .map((m) => m['id'] == updated['id'] ? updated : m)
-            .toList();
+        _matches = [];
+        _signed = "";
+        _search.clear();
         _notice = action == 'checkout'
             ? '${updated['student_name']} checked OUT.'
             : updated['late_return'] == true
@@ -194,7 +253,7 @@ class _GateHomeState extends ConsumerState<GateHome> {
               style: const TextStyle(fontSize: 12.5, color: Colors.black54),
             ),
             Text(
-              '${p['departure_at'].toString().substring(0, 16)} → ${p['expected_return_at'].toString().substring(0, 16)}',
+              '${_ist(p['departure_at'])} → ${_ist(p['expected_return_at'])}',
               style: const TextStyle(fontSize: 12, color: Colors.black54),
             ),
             const SizedBox(height: 10),
@@ -227,11 +286,15 @@ class _GateHomeState extends ConsumerState<GateHome> {
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider);
-    final items = _tab == 0 ? _matches : _tab == 1 ? _out : _ready;
+    final items = _tab == 0
+        ? _matches
+        : _tab == 1
+            ? _out
+            : _ready;
 
     return Scaffold(
       backgroundColor: _canvas,
-      extendBody: true,
+      extendBody: false,
       appBar: AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
@@ -262,15 +325,27 @@ class _GateHomeState extends ConsumerState<GateHome> {
           ),
           const SizedBox(height: 14),
           if (_tab == 0) ...[
+            OutlinedButton.icon(
+                onPressed: _busy ? null : _camera,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Scan gate pass')),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
                   child: TextField(
                     controller: _search,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    enabled: !_busy,
+                    onChanged: (_) {
+                      if (_matches.isNotEmpty) setState(() => _matches = []);
+                    },
                     onSubmitted: (_) => _lookup(),
                     decoration: InputDecoration(
-                      hintText: 'QR token, Hostel ID, Pass Code or Roll',
-                      prefixIcon: const Icon(Icons.qr_code_scanner, color: _plum),
+                      hintText: 'Hostel ID, pass or roll',
+                      prefixIcon:
+                          const Icon(Icons.qr_code_scanner, color: _plum),
                       filled: true,
                       fillColor: Colors.white,
                       border: OutlineInputBorder(
@@ -357,7 +432,8 @@ class _GateHomeState extends ConsumerState<GateHome> {
               children: [
                 _footBtn(0, Icons.qr_code_scanner, 'Scan'),
                 _footBtn(1, Icons.logout_rounded, 'OUT (${_out.length})'),
-                _footBtn(2, Icons.verified_outlined, 'Ready (${_ready.length})'),
+                _footBtn(
+                    2, Icons.verified_outlined, 'Ready (${_ready.length})'),
               ],
             ),
           ),

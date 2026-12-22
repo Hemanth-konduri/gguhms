@@ -139,6 +139,7 @@ def world(client, admin):
             "block": "A",
             "room": "101",
             "date_of_birth": "2004-06-15",
+            "parent_phone": "9000000001",
         },
     )
     assert r.status_code == 201, r.text

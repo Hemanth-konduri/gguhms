@@ -7,6 +7,7 @@ import {
   Field,
   Modal,
   nameOf,
+  message,
   Pager,
   SearchBox,
   Title,
@@ -63,6 +64,7 @@ type LeaveRow = {
   status: string;
   overdue: boolean;
   parent_verified: boolean | null;
+  parent_phone: string | null;
   parent_verified_at: string | null;
   decided_at: string | null;
   decision_note: string | null;
@@ -78,6 +80,7 @@ type ChangeReq = {
   window_id: string;
   requester_name: string;
   request_type: "edit" | "cancel";
+  proposed_changes?: { starts_at?: string; ends_at?: string; release_at?: string };
   reason: string;
   status: "pending" | "approved" | "rejected";
   decision_note: string | null;
@@ -95,7 +98,7 @@ function statusTag(r: LeaveRow) {
 }
 
 function toIsoLocal(dateStr: string, timeStr: string) {
-  return new Date(`${dateStr}T${timeStr}:00`).toISOString();
+  return new Date(`${dateStr}T${timeStr}:00+05:30`).toISOString();
 }
 
 function CreateOutingModal() {
@@ -104,7 +107,7 @@ function CreateOutingModal() {
   const [scopeKind, setScopeKind] = useState<"category" | "hostel">(
     isWarden ? "hostel" : "category",
   );
-  const [repeatWeekly, setRepeatWeekly] = useState(true);
+  const [repeatWeekly, setRepeatWeekly] = useState(false);
 
   return (
     <Modal
@@ -210,7 +213,7 @@ function CreateOutingModal() {
           checked={repeatWeekly}
           onChange={(e) => setRepeatWeekly(e.target.checked)}
         />
-        Repeat weekly (same day every week)
+        Repeat weekly for four dates, including this one. Each date can be cancelled separately. Times are IST.
       </label>
     </Modal>
   );
@@ -221,6 +224,24 @@ function ReviewLeaveModal({ row: r }: { row: LeaveRow }) {
   const [note, setNote] = useState("");
   const hostelName = hostels.find((h) => h.id === r.hostel_id)?.name ?? "—";
   const st = statusTag(r);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  async function record(verify: boolean, yes: boolean) {
+    const action = verify ? (yes ? "Record guardian consent" : "Record guardian refusal") : (yes ? "Approve leave" : "Reject leave");
+    if (busy || !window.confirm(action + " for " + r.student_name + " (" + r.roll_number + ")?")) return;
+    setBusy(true);
+    setFailure("");
+    try {
+      await post(`/leaves/requests/${r.id}/${verify ? "parent-verify" : "decision"}`, {
+        expected_revision: r.revision, [verify ? "verified" : "approve"]: yes, note: note.trim() || null,
+      });
+      done(verify ? "Guardian call recorded." : yes ? "Pass approved." : "Request rejected.");
+    } catch (e) {
+      setFailure(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <Modal wide title={`${r.student_name ?? "Student"} · ${r.pass_code}`}>
@@ -238,6 +259,7 @@ function ReviewLeaveModal({ row: r }: { row: LeaveRow }) {
               : "Pending call"}
         </span>
       </div>
+      {r.status==="pending" && <p>Registered guardian phone · {r.parent_phone || "Missing — verify with hostel staff"}</p>}
       <dl>
         <div>
           <dt>Hostel ID</dt>
@@ -301,68 +323,12 @@ function ReviewLeaveModal({ row: r }: { row: LeaveRow }) {
               placeholder="e.g. Father confirmed by phone"
             />
           </label>
+          {failure && <p role="alert">{failure}</p>}
           <div className="row" style={{ flexWrap: "wrap" }}>
-            <button
-              type="button"
-              onClick={async () => {
-                await post(`/leaves/requests/${r.id}/parent-verify`, {
-                  expected_revision: r.revision,
-                  verified: true,
-                  note: note.trim() || null,
-                });
-                done("Parent verification recorded (YES).");
-              }}
-            >
-              Parent said YES
-            </button>
-            <button
-              type="button"
-              className="red"
-              onClick={async () => {
-                await post(`/leaves/requests/${r.id}/parent-verify`, {
-                  expected_revision: r.revision,
-                  verified: false,
-                  note: note.trim() || null,
-                });
-                done("Parent verification recorded (NO).");
-              }}
-            >
-              Parent said NO
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={r.parent_verified !== true}
-              title={
-                r.parent_verified !== true
-                  ? "Verify parent call first"
-                  : undefined
-              }
-              onClick={async () => {
-                await post(`/leaves/requests/${r.id}/decision`, {
-                  expected_revision: r.revision,
-                  approve: true,
-                  note: note.trim() || null,
-                });
-                done("Pass approved and QR token issued.");
-              }}
-            >
-              Approve &amp; issue QR
-            </button>
-            <button
-              type="button"
-              className="red"
-              onClick={async () => {
-                await post(`/leaves/requests/${r.id}/decision`, {
-                  expected_revision: r.revision,
-                  approve: false,
-                  note: note.trim() || null,
-                });
-                done("Request rejected.");
-              }}
-            >
-              Reject
-            </button>
+            <button type="button" disabled={busy} onClick={()=>record(true,true)}>Parent said YES</button>
+            <button type="button" disabled={busy} className="red" onClick={()=>record(true,false)}>Parent said NO</button>
+            <button type="button" className="primary" disabled={busy || r.parent_verified!==true} onClick={()=>record(false,true)}>Approve &amp; issue QR</button>
+            <button type="button" disabled={busy} className="red" onClick={()=>record(false,false)}>Reject</button>
           </div>
           {r.parent_verified !== true && (
             <small>
@@ -398,11 +364,20 @@ export default function Leaves() {
     total: number;
     items: LeaveRow[];
   }>("/leaves/requests?" + params);
-  const { data: outings } = useData<OutingWindow[]>("/leaves/outings");
-  const { data: changes } = useData<ChangeReq[]>(
+  const { data: outings, error: outingError } = useData<OutingWindow[]>("/leaves/outings");
+  const { data: changes, error: changeError } = useData<ChangeReq[]>(
     "/leaves/outings/change-requests?status=pending",
   );
 
+  async function decideChange(c: ChangeReq, approve: boolean) {
+    if (!window.confirm((approve ? "Approve" : "Reject") + " this outing change?")) return;
+    try {
+      await post(`/leaves/outings/change-requests/${c.id}/decision`, { approve });
+      done(approve ? "Change request approved." : "Change request rejected.");
+    } catch(e) {
+      window.alert(message(e));
+    }
+  }
   const canDecideChanges =
     session.role === "super_admin" || session.role === "chief_warden";
 
@@ -568,7 +543,7 @@ export default function Leaves() {
       {tab === "outings" && (
         <div className="stack">
           {!outings?.length ? (
-            <Empty text="No outing windows scheduled yet." />
+            <Empty text={outingError || (outings ? "No outing windows scheduled yet." : "Loading…")} />
           ) : (
             outings.map((w) => {
               const scopeLabel = w.hostel_id
@@ -667,6 +642,11 @@ export default function Leaves() {
                                   {
                                     request_type: String(f.get("request_type")),
                                     reason: String(f.get("reason")),
+                                    proposed_changes: f.get("request_type")==="edit" ? {
+                                      starts_at:toIsoLocal(w.outing_date,String(f.get("start"))),
+                                      ends_at:toIsoLocal(w.outing_date,String(f.get("end"))),
+                                      release_at:toIsoLocal(w.outing_date,String(f.get("release"))),
+                                    }:null,
                                   },
                                 );
                                 done("Change request sent to Chief Warden.");
@@ -679,6 +659,10 @@ export default function Leaves() {
                                   <option value="edit">Edit timing/release</option>
                                 </select>
                               </label>
+                              <p>For edits only, enter times on {w.outing_date} in IST.</p>
+                              <Field label="Release" name="release" type="time" value="06:00" />
+                              <Field label="Start" name="start" type="time" value="09:00" />
+                              <Field label="Return" name="end" type="time" value="17:00" />
                               <Field label="Reason" name="reason" required max={240} />
                             </Modal>,
                           )
@@ -698,7 +682,7 @@ export default function Leaves() {
       {tab === "changes" && (
         <section className="card flush">
           {!changes?.length ? (
-            <Empty text="No pending outing change requests." />
+            <Empty text={changeError || (changes ? "No pending outing change requests." : "Loading…")} />
           ) : (
             <div className="table directory">
               <table>
@@ -715,35 +699,15 @@ export default function Leaves() {
                   {changes.map((c) => (
                     <tr key={c.id}>
                       <td>{c.requester_name}</td>
-                      <td>{c.request_type}</td>
+                      <td>{c.request_type} · {outings?.find(w=>w.id===c.window_id)?.outing_date}
+                       {c.proposed_changes?.starts_at && <div>Release {date(c.proposed_changes.release_at!)} · {date(c.proposed_changes.starts_at)} – {date(c.proposed_changes.ends_at!)}</div>}</td>
                       <td>{c.reason}</td>
                       <td>{date(c.created_at)}</td>
                       <td>
                         {canDecideChanges && (
                           <div className="row end">
-                            <button
-                              onClick={async () => {
-                                await post(
-                                  `/leaves/outings/change-requests/${c.id}/decision`,
-                                  { approve: false },
-                                );
-                                done("Change request rejected.");
-                              }}
-                            >
-                              Reject
-                            </button>
-                            <button
-                              className="primary"
-                              onClick={async () => {
-                                await post(
-                                  `/leaves/outings/change-requests/${c.id}/decision`,
-                                  { approve: true },
-                                );
-                                done("Change request approved.");
-                              }}
-                            >
-                              Approve
-                            </button>
+                            <button onClick={()=>decideChange(c,false)}>Reject</button>
+                            <button className="primary" onClick={()=>decideChange(c,true)}>Approve</button>
                           </div>
                         )}
                       </td>

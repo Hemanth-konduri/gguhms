@@ -1,4 +1,4 @@
-"""Encrypted application data snapshots for revisions 0013 through 0018."""
+"""Encrypted application data snapshots for revisions 0013 through 0020."""
 
 import getpass
 import hashlib
@@ -28,7 +28,12 @@ MAGIC = b"GGU-0013-v1"
 
 
 def snapshot_tables(revision):
-    v17 = [name for name in TABLES if name not in {"attendance_corrections", "push_targets", "push_jobs"}]
+    v18 = [
+        name
+        for name in TABLES
+        if name not in {"leave_events", "leave_requests", "outing_change_requests", "outing_windows"}
+    ]
+    v17 = [name for name in v18 if name not in {"attendance_corrections", "push_targets", "push_jobs"}]
     v16 = [name for name in v17 if not name.startswith("absence_")]
     previous = [name for name in v16 if name != "attendance_records"]
     if revision == "0013":
@@ -42,6 +47,8 @@ def snapshot_tables(revision):
     if revision == "0017":
         return v17
     if revision == "0018":
+        return v18
+    if revision in ("0019", "0020"):
         return TABLES
     raise ValueError("Unexpected schema")
 
@@ -143,6 +150,15 @@ def export(conn, password, path):
         if revision >= "0018":
             bootstrap += b"\nBEGIN;\n" + (ROOT / "migrations/versions/0018_student_calendar.sql").read_bytes()
             bootstrap += b"\nUPDATE public.alembic_version SET version_num='0018';\nCOMMIT;\n"
+        for version in ("0019", "0020"):
+            if revision >= version:
+                [migration] = (ROOT / "migrations/versions").glob(version + "_*.sql")
+                bootstrap += b"\nBEGIN;\n" + migration.read_bytes()
+                bootstrap += (
+                    f"\nUPDATE public.alembic_version SET version_num='{version}';\nCOMMIT;\n".encode()
+                )
+        if revision >= "0019":
+            bootstrap += b"\n" + (ROOT / "runtime-grants.sql").read_bytes()
         archive.writestr("supabase-bootstrap.sql", bootstrap)
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
     encrypted = AESGCM(key(password, salt)).encrypt(nonce, buf.getvalue(), MAGIC)
@@ -230,7 +246,9 @@ def restore_local(conn, path, password):
                 raise ValueError("Restored counts differ")
         cur.execute("SET CONSTRAINTS ALL IMMEDIATE")
         cur.execute("ALTER TABLE public.bed_allocations ENABLE TRIGGER record_placement")
-        for name in ("audit_log", "placement_events", "face_consents"):
+        for name in ("audit_log", "placement_events", "face_consents", "leave_events"):
+            if name not in counts:
+                continue
             cur.execute(
                 sql.SQL("SELECT setval(%s,coalesce(max(id),1),max(id) IS NOT NULL) FROM {}").format(
                     sql.Identifier("public", name)

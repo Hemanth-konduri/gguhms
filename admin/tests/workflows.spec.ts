@@ -377,9 +377,10 @@ test("GGU administration on disposable test data", async ({ page }) => {
   await expect(page.getByText("No matching phone changes")).toBeVisible();
   await button("System").click();
   await expect(page.getByText("Database record summary")).toBeVisible();
-  await expect(page.getByText("Expected 0018, found 0018. Room assignments available.")).toBeVisible();
+  await expect(page.getByText("Expected 0020, found 0020. Room assignments available.")).toBeVisible();
   await snap("system");
   for (const [menu, title] of [
+    ["Leaves & outings", "Leaves & outings"],
     ["Roll calls", "Roll-call planner"],
     ["Reports", "Attendance reports"],
     ["Absentee emails", "Absentee emails"],

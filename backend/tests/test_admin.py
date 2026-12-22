@@ -177,7 +177,7 @@ def test_system_health(client, world, admin, monkeypatch):
     monkeypatch.setattr(administration, "REVISION", "0019")
     mismatch = client.get(API + "/administration/system-health", headers=admin).json()
     assert mismatch["checks"][1]["status"] == "warn"
-    assert body["schema_revision"] == "0018" and body["rooms_enabled"]
+    assert body["schema_revision"] == "0020" and body["rooms_enabled"]
     assert body["db_latency_ms"] >= 0
     assert isinstance(body["checks"], list) and len(body["checks"]) == 5
     # Ensure no secrets are ever leaked

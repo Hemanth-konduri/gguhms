@@ -618,6 +618,14 @@ class OutingWindow(Base):
     """Scheduled Sunday/special outing release created by a Chief Warden or Warden."""
 
     __tablename__ = "outing_windows"
+    __table_args__ = (
+        ForeignKeyConstraint(["hostel_id","block"],["blocks.hostel_id","blocks.code"],name="fk_outing_block"),
+        Index("ix_outing_windows_date_status","outing_date","status"),
+        Index("uq_outing_window_category_date","category","outing_date",unique=True,
+              postgresql_where=text("status = 'scheduled' AND category IS NOT NULL AND hostel_id IS NULL")),
+        Index("uq_outing_window_hostel_block_date","hostel_id",text("COALESCE(block, '')"),"outing_date",unique=True,
+              postgresql_where=text("status = 'scheduled' AND hostel_id IS NOT NULL")),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     category: Mapped[str | None] = mapped_column(String(5))
     hostel_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("hostels.id"))
@@ -639,6 +647,7 @@ class OutingChangeRequest(Base):
     """Warden request asking a Chief Warden to edit or cancel a Chief-owned outing window."""
 
     __tablename__ = "outing_change_requests"
+    __table_args__ = (Index("ix_outing_change_status","status","created_at"),)
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     window_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("outing_windows.id"))
     requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
@@ -656,11 +665,17 @@ class LeaveRequest(Base):
     """Digital Home Leave or Outing slip. Parent verification is mandatory for approval."""
 
     __tablename__ = "leave_requests"
+    __table_args__ = (
+        Index("ix_leave_hostel_status","hostel_id","status","departure_at"),
+        Index("ix_leave_student","student_id",text("created_at DESC")),
+        Index("ix_leave_member_id","hostel_member_id"),
+        Index("ix_leave_outing_window","outing_window_id"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
     pass_code: Mapped[str] = mapped_column(String(24), unique=True)
     pass_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
     student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.user_id"))
-    hostel_member_id: Mapped[str | None] = mapped_column(String(30), index=True)
+    hostel_member_id: Mapped[str | None] = mapped_column(String(30))
     roll_number: Mapped[str] = mapped_column(String(30))
     hostel_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hostels.id"))
     block: Mapped[str | None] = mapped_column(String(20))
@@ -690,6 +705,7 @@ class LeaveEvent(Base):
     """Append-only digital register replacing paper hostel and gate registers."""
 
     __tablename__ = "leave_events"
+    __table_args__ = (Index("ix_leave_events_request","request_id","id"),)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("leave_requests.id"))
     event: Mapped[str] = mapped_column(String(24))

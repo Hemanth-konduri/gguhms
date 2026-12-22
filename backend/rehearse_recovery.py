@@ -74,7 +74,7 @@ def rehearse(bin_dir, folder):
         source = folder / "bootstrap.sql"
         source.write_text(setup, encoding="utf-8")
         sql("-f", source)
-        for revision in ("0014", "0015", "0016", "0017", "0018"):
+        for revision in ("0014", "0015", "0016", "0017", "0018", "0019", "0020"):
             [migration] = (ROOT / "migrations/versions").glob(revision + "_*.sql")
             sql(
                 "-f",
@@ -82,6 +82,7 @@ def rehearse(bin_dir, folder):
                 "-c",
                 f"UPDATE public.alembic_version SET version_num='{revision}'",
             )
+        sql("-f", "runtime-grants.sql")
         run(
             sys.executable,
             "-m",

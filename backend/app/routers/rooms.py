@@ -15,6 +15,7 @@ from ..housing import active, installed, label, place, position, require_block
 from ..lifecycle import invalidate_location, lock_user
 from ..models import STAFF_ROLES, Allocation, Block, Floor, Hostel, Room, Student, User
 from ..schemas import BuildingPatch, NamedBuilding
+from .students import cancel_unused_passes
 
 router = APIRouter(prefix="/rooms", tags=["housing"])
 staff = require_roles(*STAFF_ROLES)
@@ -437,6 +438,8 @@ def assign(
     if body.expected != (current.assignment_id if current else None):
         raise err(409, "STALE", "Assignment changed. Refresh before moving the student.")
     before = position(db, s)
+    if s.block != body.block:
+        cancel_unused_passes(db, student_id, user)
     s.block, s.room = body.block, body.number
     place(db, s, body.bed, moving=True)
     invalidate_location(db, student_id)

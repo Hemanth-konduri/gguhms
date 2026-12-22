@@ -46,13 +46,13 @@ For rotation or removal, stop the named task if running, unregister only that ta
 .\.venv\Scripts\python.exe backend\cloud_backup.py "D:\Recovery\selected.ggu"
 ```
 
-2. Prepare an empty, dedicated local PostgreSQL database named `restore_test`. Use a local owner and the checked-out Alembic migrations for the same revision as the backup. For example, in a fresh Windows PowerShell session with PostgreSQL tools on PATH and a local peer you control, use these commands for revision 0018. Replace the example port and owner. Use a protected local PostgreSQL password file for Alembic if required. Stop on any error. Never reuse a populated target.
+2. Prepare an empty, dedicated local PostgreSQL database named `restore_test`. Use a local owner and the checked-out Alembic migrations for the same revision as the backup. For example, in a fresh Windows PowerShell session with PostgreSQL tools on PATH and a local peer you control, use these commands for revision 0020. Replace the example port and owner. Use a protected local PostgreSQL password file for Alembic if required. Stop on any error. Never reuse a populated target.
 
 ```powershell
 createdb -h 127.0.0.1 -p 5433 -U drill_owner restore_test
 $env:DATABASE_URL = 'postgresql+psycopg://drill_owner@127.0.0.1:5433/restore_test'
 Set-Location backend
-..\.venv\Scripts\python.exe -m alembic upgrade 0018
+..\.venv\Scripts\python.exe -m alembic upgrade 0020
 ..\.venv\Scripts\python.exe cloud_backup.py --restore-local "D:\Recovery\selected.ggu"
 ```
 

@@ -1,4 +1,4 @@
-"""Offline job checks with a synthetic encrypted, empty revision 0018 archive."""
+"""Offline job checks with a synthetic encrypted, empty revision 0020 archive."""
 
 import io
 import json
@@ -23,7 +23,7 @@ def snapshot(folder, password, hours=0, legacy=False):
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
         for table in backup.TABLES:
-            archive.writestr(table, "0018\n" if table == "alembic_version" else "")
+            archive.writestr(table, "0020\n" if table == "alembic_version" else "")
         archive.writestr("supabase-bootstrap.sql", "-- synthetic")
         archive.writestr("counts.json", json.dumps({t: int(t == "alembic_version") for t in backup.TABLES}))
         if not legacy:

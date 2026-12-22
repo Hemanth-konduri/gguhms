@@ -76,7 +76,14 @@ BEGIN
         GRANT SELECT, INSERT, DELETE ON public.face_templates, public.face_challenges TO hostel_runtime;
     END IF;
     IF to_regclass('public.leave_events') IS NOT NULL THEN
-        GRANT SELECT, INSERT, UPDATE ON public.outing_windows, public.outing_change_requests, public.leave_requests TO hostel_runtime;
+        IF EXISTS (SELECT FROM pg_roles WHERE rolname='anon') THEN
+            REVOKE ALL ON public.outing_windows, public.outing_change_requests, public.leave_requests, public.leave_events FROM anon, authenticated, service_role;
+            REVOKE ALL ON SEQUENCE public.leave_events_id_seq FROM anon, authenticated, service_role;
+        END IF;
+        REVOKE ALL ON public.outing_windows, public.outing_change_requests, public.leave_requests, public.leave_events FROM hostel_runtime;
+        GRANT SELECT, INSERT, UPDATE (starts_at, ends_at, release_at, status, note, revision) ON public.outing_windows TO hostel_runtime;
+        GRANT SELECT, INSERT, UPDATE (status, decided_by, decided_at, decision_note) ON public.outing_change_requests TO hostel_runtime;
+        GRANT SELECT, INSERT, UPDATE (pass_hash, status, parent_verified, parent_verified_by, parent_verified_at, decided_by, decided_at, decision_note, checked_out_at, checked_out_by, checked_in_at, checked_in_by, late_return, revision) ON public.leave_requests TO hostel_runtime;
         GRANT SELECT, INSERT ON public.leave_events TO hostel_runtime;
         GRANT USAGE ON SEQUENCE public.leave_events_id_seq TO hostel_runtime;
         DROP POLICY IF EXISTS api_only ON public.outing_windows;

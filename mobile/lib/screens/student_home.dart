@@ -119,30 +119,34 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
     final profile = session.profile ?? const {};
     final student = Map<String, dynamic>.from(profile['student'] ?? const {});
     final name = (profile['name'] as String? ?? '').trim();
-    final firstName = name.isEmpty ? 'Student' : name.split(RegExp(r'\s+')).first;
+    final firstName =
+        name.isEmpty ? 'Student' : name.split(RegExp(r'\s+')).first;
     final incomplete = student['profile_complete'] == false;
 
     Widget body;
     if (page == 1) {
-      body = StudentLeavesScreen(session.api, key: ValueKey('leaves-$revision'));
+      body =
+          StudentLeavesScreen(session.api, key: ValueKey('leaves-$revision'));
     } else if (page == 2) {
       body = Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
-          child: AttendanceCalendar(session.api, key: ValueKey('cal-$revision')),
+          child:
+              AttendanceCalendar(session.api, key: ValueKey('cal-$revision')),
         ),
       );
     } else if (page == 3) {
       body = _buildAccountPage(session, profile, student, name);
     } else {
-      body = _buildHomePage(session, profile, student, name, firstName, incomplete);
+      body = _buildHomePage(
+          session, profile, student, name, firstName, incomplete);
     }
 
     return Alerts(
       api: session.api,
       child: Scaffold(
         backgroundColor: _canvas,
-        extendBody: true,
+        extendBody: false,
         appBar: page == 1
             ? null
             : AppBar(
@@ -152,7 +156,7 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
                 centerTitle: true,
                 leading: IconButton(
                   icon: const Icon(Icons.refresh_rounded, color: _plum),
-                  tooltip: 'Refresh',
+                  tooltip: 'Refresh allocation',
                   onPressed: () => _refresh(session),
                 ),
                 title: Image.asset(
@@ -229,7 +233,8 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
                 ),
               ),
               const SizedBox(height: 3),
-              Row(
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   const Icon(Icons.schedule_rounded,
                       size: 14, color: Color(0xff6f637a)),
@@ -250,7 +255,8 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
               if (incomplete)
                 Container(
                   margin: const EdgeInsets.only(bottom: 14),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   decoration: BoxDecoration(
                     color: const Color(0xfffff4e5),
                     borderRadius: BorderRadius.circular(14),
@@ -385,7 +391,9 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
                                 ),
                               ),
                               Text(
-                                'Block ${student['block'] ?? '-'} · Floor ${student['floor'] ?? '-'} · Room ${student['room'] ?? '-'} · Bed ${student['bed'] ?? '-'}',
+                                student['bed'] == null
+                                    ? 'No confirmed bed assignment'
+                                    : 'Block ${student['block'] ?? '-'} · Floor ${student['floor'] ?? '-'} · Room ${student['room'] ?? '-'} · Bed ${student['bed'] ?? '-'}',
                                 style: const TextStyle(
                                   fontSize: 12,
                                   color: Color(0xffe1d4ea),
@@ -468,7 +476,7 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
                 physics: const NeverScrollableScrollPhysics(),
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: 1.45,
+                mainAxisExtent: 96 + MediaQuery.textScalerOf(context).scale(50),
                 children: [
                   _QuickTile(
                     icon: Icons.exit_to_app_rounded,
@@ -579,7 +587,7 @@ class _StudentHomeState extends ConsumerState<StudentHome> {
                         ),
                       ),
                       Text(
-                        '${student['hostel_member_id'] ?? student['roll_number'] ?? ''}',
+                        '${student['hostel_member_id'] ?? 'Student'}',
                         style: const TextStyle(
                           color: _rose,
                           fontWeight: FontWeight.w600,
@@ -681,7 +689,11 @@ class _CurvedFooter extends StatelessWidget {
     final items = <(IconData, IconData, String)>[
       (Icons.home_outlined, Icons.home_rounded, t('home')),
       (Icons.exit_to_app_outlined, Icons.exit_to_app_rounded, 'Leaves'),
-      (Icons.calendar_month_outlined, Icons.calendar_month_rounded, t('calendar')),
+      (
+        Icons.calendar_month_outlined,
+        Icons.calendar_month_rounded,
+        t('calendar')
+      ),
       (Icons.person_outline, Icons.person_rounded, t('account')),
     ];
 
@@ -690,7 +702,7 @@ class _CurvedFooter extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: Container(
-          height: 64,
+          height: 52 + MediaQuery.textScalerOf(context).scale(16),
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
             color: Colors.white,
@@ -738,7 +750,8 @@ class _CurvedFooter extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 10.5,
-                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight:
+                              active ? FontWeight.w700 : FontWeight.w500,
                           color: active ? _plum : const Color(0xff6b6375),
                         ),
                       ),

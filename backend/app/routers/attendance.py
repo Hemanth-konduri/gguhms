@@ -11,7 +11,7 @@ from sqlalchemy import and_, select, text
 from sqlalchemy.orm import Session
 
 from .. import push
-from ..absence import enqueue
+from ..absence import enqueue, on_approved_leave
 from ..db import get_db
 from ..deps import audit, bearer, err, require_roles
 from ..lifecycle import lock_user
@@ -381,8 +381,10 @@ def roster(call_id: UUID, user: User = Depends(require_roles(*STAFF_ROLES)), db:
             select(LeaveRequest).where(
                 LeaveRequest.student_id.in_(sids),
                 LeaveRequest.status.in_(("approved", "out")),
-                LeaveRequest.departure_at <= call.closes_at,
-                LeaveRequest.expected_return_at >= call.opens_at,
+                LeaveRequest.hostel_id == block.hostel_id,
+                LeaveRequest.block == block.code,
+                LeaveRequest.departure_at < call.ends_at,
+                LeaveRequest.expected_return_at > call.starts_at,
             )
         ):
             active_leaves[lv.student_id] = {
@@ -542,6 +544,7 @@ def rooms(call_id: UUID, user: User = Depends(require_roles(*STAFF_ROLES)), db: 
     block, call = roster_call(db, user, call_id)
     live = roll_calls.status(call, now()) == "open"
     checks = {row["roll_number"]: row["nonce"] for row in pending(call_id, user, db)} if live else {}
+    approved = set(db.scalars(on_approved_leave(call, block)))
     inventory = {}
     for room, floor in db.execute(
         select(Room, Floor.name)
@@ -592,6 +595,8 @@ def rooms(call_id: UUID, user: User = Depends(require_roles(*STAFF_ROLES)), db: 
         inventory[assignment.room_id]["beds"].append(
             dict(
                 bed=member.bed,
+                approved_leave=person.id in approved,
+                hostel_member_id=student.hostel_member_id,
                 student_id=person.id,
                 name=person.name,
                 roll_number=student.roll_number,
@@ -623,7 +628,7 @@ class Target(location.Strict):
 class RoundDecision(location.Strict):
     room_id: UUID
     targets: list[Target] = Field(min_length=1, max_length=500)
-    status: Literal["present", "absent"]
+    status: Literal["present", "absent", "leave"]
     reason: str = Field(default="", max_length=240)
     checked_in_person: StrictBool
 
@@ -686,6 +691,13 @@ def manual(
             )
         )
     }
+    approved = set(
+        db.scalars(
+            on_approved_leave(call, block).where(LeaveRequest.student_id.in_(ids)).with_for_update(read=True)
+        )
+    )
+    if (bulk and approved) or (body.status == "leave" and not approved):
+        raise err(409, "REVIEW_LEAVE", "Review the approved leave status for this resident individually.")
     checks = {row["roll_number"] for row in _pending(call_id, user, db, ids)}
     for target in targets:
         sid = target.student_id
@@ -714,7 +726,9 @@ def manual(
             record = AttendanceRecord(call_id=call_id, student_id=sid)
             db.add(record)
         record.status = body.status
-        record.reason = reason or "In-person room round"
+        record.reason = reason or (
+            "Approved leave verified" if body.status == "leave" else "In-person room round"
+        )
         record.revision = revision + 1
         record.recorded_by = user.id
         record.recorded_at = now()

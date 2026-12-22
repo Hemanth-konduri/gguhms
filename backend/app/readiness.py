@@ -5,7 +5,7 @@ from sqlalchemy.engine import make_url
 
 from .db import Base
 
-REVISION = "0018"
+REVISION = "0020"
 
 
 def check_hosted_url(raw):

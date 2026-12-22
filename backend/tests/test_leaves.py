@@ -1,6 +1,6 @@
 """L2 tests: Outing release windows, Chief>Warden hierarchy, mandatory parent verification and QR pass."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from .conftest import Phone, staff_login, student_login
 
@@ -29,8 +29,8 @@ def test_outing_hierarchy_release_and_change_requests(client, admin, world):
     student = {"Authorization": "Bearer " + student_tok}
 
     now = datetime.now(timezone.utc)
-    sunday = date.today() + timedelta(days=3)
     starts = now + timedelta(days=3, hours=1)
+    sunday = starts.astimezone(timezone(timedelta(hours=5, minutes=30))).date()
     ends = starts + timedelta(hours=8)
     future_release = now + timedelta(days=1)
 
@@ -76,6 +76,14 @@ def test_outing_hierarchy_release_and_change_requests(client, admin, world):
     assert blocked.status_code == 403
     assert blocked.json()["detail"]["code"] == "CHIEF_OWNED_WINDOW"
 
+    assert (
+        client.post(
+            f"{API}/outings/{wid}/change-requests",
+            headers=world["wb"],
+            json={"request_type": "cancel", "reason": "outside scope"},
+        ).status_code
+        == 403
+    )
     # Warden submits a change request instead
     cr = client.post(
         f"{API}/outings/{wid}/change-requests",

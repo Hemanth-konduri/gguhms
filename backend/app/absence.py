@@ -70,11 +70,13 @@ def absent(call):
     )
 
 
-def on_approved_leave(call):
+def on_approved_leave(call, block):
     return select(LeaveRequest.student_id).where(
         LeaveRequest.status.in_(("approved", "out")),
-        LeaveRequest.departure_at <= call.closes_at,
-        LeaveRequest.expected_return_at >= call.opens_at,
+        LeaveRequest.hostel_id == block.hostel_id,
+        LeaveRequest.block == block.code,
+        LeaveRequest.departure_at < call.ends_at,
+        LeaveRequest.expected_return_at > call.starts_at,
     )
 
 
@@ -86,7 +88,7 @@ def residents(call, block):
         .outerjoin(Guardian, Guardian.student_id == User.id)
         .where(
             User.id.in_(absent(call)),
-            ~User.id.in_(on_approved_leave(call)),
+            ~User.id.in_(on_approved_leave(call, block)),
             User.status == "active",
             User.role == "student",
             Student.left_on.is_(None),

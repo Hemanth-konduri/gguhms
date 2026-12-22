@@ -345,14 +345,11 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
             "profile_complete": all(
                 bool(v)
                 for v in (
-                    s.hostel_member_id,
                     s.date_of_birth,
                     s.academic_year,
                     s.department,
                     s.branch,
                     s.section,
-                    s.parent_name,
-                    s.parent_phone,
                     user.phone,
                 )
             ),
@@ -389,7 +386,7 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
 def change_password(
     body: PasswordChange,
     request: Request,
-    actor: User = Depends(require_roles(*STAFF_ROLES)),
+    actor: User = Depends(require_roles(*STAFF_ROLES, "gate_security")),
     db: Session = Depends(get_db),
     creds: HTTPAuthorizationCredentials = Depends(bearer),
 ):

@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../api.dart';
+
+String _ist(String date) =>
+    '${DateTime.parse(date).toUtc().add(const Duration(hours: 5, minutes: 30)).toString().substring(0, 16)} IST';
+String _period(Map<String, dynamic> r) =>
+    "${_ist(r['departure_at'])} – ${_ist(r['expected_return_at'])}";
 
 const _plum = Color(0xff41245c);
 
@@ -27,6 +32,7 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -57,6 +63,9 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
     DateTime ret = isOuting
         ? DateTime.parse(outing['ends_at']).toLocal()
         : DateTime.now().add(const Duration(days: 2));
+    if (isOuting && dep.isBefore(DateTime.now()))
+      dep = DateTime.now().add(const Duration(minutes: 1));
+    bool saving = false;
     String? formError;
 
     final saved = await showModalBottomSheet<bool>(
@@ -103,8 +112,8 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text('Departure: ${dep.toString().substring(0, 16)}'),
-                Text('Expected return: ${ret.toString().substring(0, 16)}'),
+                Text('Departure: ${_ist(dep.toUtc().toIso8601String())}'),
+                Text('Expected return: ${_ist(ret.toUtc().toIso8601String())}'),
                 if (!isOuting)
                   Wrap(spacing: 8, children: [
                     TextButton(
@@ -116,9 +125,17 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
                           lastDate:
                               DateTime.now().add(const Duration(days: 60)),
                         );
-                        if (picked != null) {
-                          setModal(() => dep = DateTime(picked.year,
-                              picked.month, picked.day, dep.hour, dep.minute));
+                        if (picked != null && ctx.mounted) {
+                          final time = await showTimePicker(
+                              context: ctx,
+                              initialTime: TimeOfDay.fromDateTime(dep));
+                          if (time == null || !ctx.mounted) return;
+                          setModal(() => dep = DateTime(
+                              picked.year,
+                              picked.month,
+                              picked.day,
+                              time.hour,
+                              time.minute));
                         }
                       },
                       child: const Text('Change departure'),
@@ -132,9 +149,17 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
                           lastDate:
                               DateTime.now().add(const Duration(days: 90)),
                         );
-                        if (picked != null) {
-                          setModal(() => ret = DateTime(picked.year,
-                              picked.month, picked.day, ret.hour, ret.minute));
+                        if (picked != null && ctx.mounted) {
+                          final time = await showTimePicker(
+                              context: ctx,
+                              initialTime: TimeOfDay.fromDateTime(ret));
+                          if (time == null || !ctx.mounted) return;
+                          setModal(() => ret = DateTime(
+                              picked.year,
+                              picked.month,
+                              picked.day,
+                              time.hour,
+                              time.minute));
                         }
                       },
                       child: const Text('Change return'),
@@ -147,21 +172,37 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
                 const SizedBox(height: 14),
                 FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: _plum),
-                  onPressed: () async {
-                    try {
-                      await widget.api.post('/leaves/requests', {
-                        'kind': isOuting ? 'outing' : 'home_leave',
-                        if (isOuting) 'outing_window_id': outing['id'],
-                        'departure_at': dep.toUtc().toIso8601String(),
-                        'expected_return_at': ret.toUtc().toIso8601String(),
-                        'destination': dest.text.trim(),
-                        'reason': reason.text.trim(),
-                      });
-                      if (ctx.mounted) Navigator.pop(ctx, true);
-                    } on ApiException catch (e) {
-                      setModal(() => formError = e.message);
-                    }
-                  },
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          if (dest.text.trim().isEmpty ||
+                              reason.text.trim().isEmpty ||
+                              !ret.isAfter(dep) ||
+                              dep.isBefore(DateTime.now())) {
+                            setModal(() => formError =
+                                'Enter destination and reason, then check departure and return times.');
+                            return;
+                          }
+                          setModal(() => saving = true);
+                          try {
+                            await widget.api.post('/leaves/requests', {
+                              'kind': isOuting ? 'outing' : 'home_leave',
+                              if (isOuting) 'outing_window_id': outing['id'],
+                              'departure_at': dep.toUtc().toIso8601String(),
+                              'expected_return_at':
+                                  ret.toUtc().toIso8601String(),
+                              'destination': dest.text.trim(),
+                              'reason': reason.text.trim(),
+                            });
+                            if (ctx.mounted) Navigator.pop(ctx, true);
+                          } on ApiException catch (e) {
+                            if (ctx.mounted)
+                              setModal(() {
+                                formError = e.message;
+                                saving = false;
+                              });
+                          }
+                        },
                   child: const Text('Submit request'),
                 ),
               ],
@@ -170,7 +211,7 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
         ),
       ),
     );
-    if (saved == true) _load();
+    if (mounted && saved == true) _load();
   }
 
   Future<void> _showPass(Map<String, dynamic> req) async {
@@ -181,6 +222,7 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: Text('Gate Pass · ${pass['pass_code']}'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -190,28 +232,18 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
                   style: const TextStyle(fontWeight: FontWeight.bold)),
               Text('Roll No: ${pass['roll_number']}'),
               const SizedBox(height: 12),
-              const Text('Present this signed pass code at the university gate:',
-                  style: TextStyle(fontSize: 13)),
-              const SizedBox(height: 6),
-              SelectableText(
-                token,
-                style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600),
-              ),
+              const Text(
+                  'Show this QR code and your university ID to the guard.'),
+              const SizedBox(height: 8),
+              Center(
+                  child: QrImageView(
+                      data: token,
+                      size: 204,
+                      backgroundColor: Colors.white,
+                      semanticsLabel: 'Signed gate pass')),
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: token));
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(content: Text('Gate pass token copied')),
-                );
-              },
-              child: const Text('Copy token'),
-            ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Close'),
@@ -239,7 +271,7 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
               children: [
                 if (_error != null)
                   Text(_error!, style: const TextStyle(color: Colors.red)),
@@ -267,10 +299,11 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
                     final w = Map<String, dynamic>.from(o);
                     return Card(
                       child: ListTile(
-                        leading: const Icon(Icons.event_available, color: _plum),
+                        leading:
+                            const Icon(Icons.event_available, color: _plum),
                         title: Text('Outing · ${w['outing_date']}'),
                         subtitle: Text(
-                          '${w['starts_at'].toString().substring(0, 16)} → ${w['ends_at'].toString().substring(0, 16)}',
+                          '${_ist(w['starts_at'])} → ${_ist(w['ends_at'])}',
                         ),
                         trailing: FilledButton(
                           onPressed: () => _openForm(outing: w),
@@ -296,8 +329,8 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            Wrap(
+                              spacing: 8,
                               children: [
                                 Text(
                                   '${r['kind'] == 'home_leave' ? 'Home Leave' : 'Outing'} · ${r['pass_code']}',
@@ -308,6 +341,7 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
                               ],
                             ),
                             Text('Hostel ID: ${r['hostel_member_id'] ?? '-'}'),
+                            Text(_period(r)),
                             Text('${r['destination']} · ${r['reason']}'),
                             Text(
                               'Parent check: ${pv == true ? 'Verified YES' : pv == false ? 'Verified NO' : 'Pending call'}',
@@ -354,7 +388,8 @@ class _StudentLeavesScreenState extends State<StudentLeavesScreen> {
 
 /// Warden / Chief Warden / Super Admin mobile quick leave review queue.
 class WardenLeavesScreen extends StatefulWidget {
-  const WardenLeavesScreen(this.api, {super.key});
+  const WardenLeavesScreen(this.api, {super.key, this.onChanged});
+  final VoidCallback? onChanged;
   final Api api;
 
   @override
@@ -363,6 +398,8 @@ class WardenLeavesScreen extends StatefulWidget {
 
 class _WardenLeavesScreenState extends State<WardenLeavesScreen> {
   List<dynamic> _items = [];
+  int _page = 0;
+  int _total = 0;
   bool _loading = true;
   String? _error;
 
@@ -373,14 +410,24 @@ class _WardenLeavesScreenState extends State<WardenLeavesScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final res = await widget.api.get('/leaves/requests?status=pending');
+      final res = await widget.api
+          .get('/leaves/requests?status=pending&limit=25&offset=${_page * 25}');
       if (!mounted) return;
-      setState(() => _items = (res['items'] as List<dynamic>));
+      if (_page > 0 && (res['items'] as List).isEmpty) {
+        _page--;
+        await _load();
+        return;
+      }
+      setState(() {
+        _total = res['total'];
+        _items = (res['items'] as List<dynamic>);
+      });
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
@@ -389,8 +436,33 @@ class _WardenLeavesScreenState extends State<WardenLeavesScreen> {
   }
 
   Future<void> _act(String path, Map<String, dynamic> body) async {
+    final action = body.containsKey('verified')
+        ? (body['verified'] == true
+            ? 'Record guardian consent'
+            : 'Record guardian refusal')
+        : (body['approve'] == true
+            ? 'Approve this request'
+            : 'Reject this request');
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+                title: Text('$action?'),
+                content: Text(body.containsKey('verified')
+                    ? 'Confirm you spoke to the guardian using the registered number.'
+                    : 'Check the dates and student details before continuing.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Confirm'))
+                ]));
+    if (!mounted || confirmed != true) return;
     try {
       await widget.api.post(path, body);
+      if (!mounted) return;
+      widget.onChanged?.call();
       _load();
     } on ApiException catch (e) {
       if (mounted) {
@@ -416,9 +488,34 @@ class _WardenLeavesScreenState extends State<WardenLeavesScreen> {
               : _items.isEmpty
                   ? const Center(child: Text('No pending leave requests.'))
                   : ListView.builder(
-                      padding: const EdgeInsets.all(14),
-                      itemCount: _items.length,
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 110),
+                      itemCount: _items.length + 1,
                       itemBuilder: (ctx, i) {
+                        if (i == _items.length)
+                          return Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                IconButton(
+                                    tooltip: 'Previous page',
+                                    onPressed: _page == 0
+                                        ? null
+                                        : () {
+                                            _page--;
+                                            _load();
+                                          },
+                                    icon: const Icon(Icons.chevron_left)),
+                                Text(
+                                    '${_page * 25 + 1}–${_page * 25 + _items.length} of $_total'),
+                                IconButton(
+                                    tooltip: 'Next page',
+                                    onPressed: (_page + 1) * 25 >= _total
+                                        ? null
+                                        : () {
+                                            _page++;
+                                            _load();
+                                          },
+                                    icon: const Icon(Icons.chevron_right)),
+                              ]);
                         final r = Map<String, dynamic>.from(_items[i]);
                         final pv = r['parent_verified'];
                         return Card(
@@ -430,10 +527,14 @@ class _WardenLeavesScreenState extends State<WardenLeavesScreen> {
                                 Text(
                                   '${r['hostel_member_id'] ?? r['roll_number']} · ${r['student_name']}',
                                   style: const TextStyle(
-                                      fontWeight: FontWeight.bold, fontSize: 15),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15),
                                 ),
                                 Text(
                                     'Roll: ${r['roll_number']} · ${r['kind'] == 'home_leave' ? 'Home Leave' : 'Outing'} · ${r['pass_code']}'),
+                                Text(_period(r)),
+                                Text(
+                                    "Guardian phone: ${r['parent_phone'] ?? 'Missing — check with hostel staff'}"),
                                 Text('${r['destination']} — ${r['reason']}'),
                                 Text(
                                   'Parent check: ${pv == true ? 'YES' : pv == false ? 'NO' : 'Pending call'}',

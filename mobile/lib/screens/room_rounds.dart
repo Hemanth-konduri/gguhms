@@ -187,7 +187,11 @@ class _RoundsState extends State<RoomRounds> {
                         onPressed: () => Navigator.pop(ctx, 'confirm'),
                         child: const Text('Confirm student ID'))
                   else
-                    for (final s in ['present', 'absent'])
+                    for (final s in [
+                      'present',
+                      'absent',
+                      if (b['approved_leave'] == true) 'leave'
+                    ])
                       if (b['status'] != s)
                         Padding(
                             padding: const EdgeInsets.only(bottom: 8),
@@ -256,7 +260,10 @@ class _RoundsState extends State<RoomRounds> {
           else ...[
             Text(b['name'],
                 style: const TextStyle(fontWeight: FontWeight.bold)),
-            Text(b['roll_number'], style: const TextStyle(fontSize: 12)),
+            Text(b['hostel_member_id'] ?? b['roll_number'],
+                style: const TextStyle(fontSize: 12)),
+            if (b['approved_leave'] == true && b['revision'] == 0)
+              const Text('Approved leave'),
             const SizedBox(height: 8),
             Text(label(b),
                 style: TextStyle(fontWeight: FontWeight.bold, color: color)),
@@ -283,7 +290,9 @@ class _RoundsState extends State<RoomRounds> {
         .firstOrNull;
     final available = current == null
         ? <RowData>[]
-        : pending(current).where((b) => b['nonce'] == null).toList();
+        : pending(current)
+            .where((b) => b['nonce'] == null && b['approved_leave'] != true)
+            .toList();
     final shown = rooms.where((r) =>
         (!only || pending(r).isNotEmpty) &&
         (query.isEmpty

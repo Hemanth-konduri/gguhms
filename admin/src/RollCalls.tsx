@@ -20,6 +20,7 @@ type Entry = {
   student_id: string | null;
   name: string;
   roll_number: string | null;
+  active_leave?: {status:string; kind:string} | null;
   status: string;
   revision: number;
   reason: string | null;
@@ -117,7 +118,7 @@ function Roster({ call, range }: { call: string; range: string }) {
               <div key={item.student_id ?? index} className="request">
                 <div>
                   <strong>
-                    {item.name} {item.roll_number}
+                    {item.name} {item.roll_number} {item.active_leave && <small>Approved leave · {item.active_leave.status}</small>}
                   </strong>
                   <small>
                     {item.status}

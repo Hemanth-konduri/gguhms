@@ -116,7 +116,7 @@ class StaffIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     email: EmailStr
     phone: str | None = Field(default=None, max_length=20)
-    role: Literal["super_admin", "chief_warden", "warden"]
+    role: Literal["super_admin", "chief_warden", "warden", "gate_security"]
     password: str = Field(min_length=10, max_length=128)
     hostel_ids: list[uuid.UUID] = []
 
@@ -128,7 +128,7 @@ class StaffPatch(BaseModel):
     categories: list[Literal["boys", "girls"]] | None = None
     name: str | None = Field(default=None, min_length=1, max_length=120)
     phone: str | None = Field(default=None, max_length=20)
-    role: Literal["super_admin", "chief_warden", "warden"] | None = None
+    role: Literal["super_admin", "chief_warden", "warden", "gate_security"] | None = None
     status: Literal["active", "disabled"] | None = None
     password: str | None = Field(default=None, min_length=10, max_length=128)
     hostel_ids: list[uuid.UUID] | None = None

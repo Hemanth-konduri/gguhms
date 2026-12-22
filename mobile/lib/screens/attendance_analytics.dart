@@ -39,7 +39,8 @@ class _AttendanceAnalyticsCardState extends State<AttendanceAnalyticsCard> {
   }
 
   Future<void> _load() async {
-    final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final ist =
+        DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
     try {
       final res = await widget.api.get(
         '/student-calendar?year=${ist.year}&month=${ist.month}',
@@ -61,7 +62,8 @@ class _AttendanceAnalyticsCardState extends State<AttendanceAnalyticsCard> {
 
   @override
   Widget build(BuildContext context) {
-    final ist = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    final ist =
+        DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
     final monthLabel = DateFormat('MMMM yyyy').format(ist);
 
     final present = (_totals?['present'] as num?)?.toInt() ?? 0;
@@ -92,8 +94,9 @@ class _AttendanceAnalyticsCardState extends State<AttendanceAnalyticsCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -133,7 +136,10 @@ class _AttendanceAnalyticsCardState extends State<AttendanceAnalyticsCard> {
               ),
             )
           else ...[
-            Row(
+            Wrap(
+              alignment: WrapAlignment.center,
+              runSpacing: 12,
+              spacing: 18,
               children: [
                 SizedBox(
                   width: 112,
@@ -165,18 +171,34 @@ class _AttendanceAnalyticsCardState extends State<AttendanceAnalyticsCard> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 18),
-                Expanded(
+                SizedBox(
+                  width: 264,
                   child: SizedBox(
-                    height: 112,
+                    height: 88 + MediaQuery.textScalerOf(context).scale(28),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
-                        _Bar(label: 'Present', value: present, max: maxVal, color: _presentColor),
-                        _Bar(label: 'Late', value: late, max: maxVal, color: _lateColor),
-                        _Bar(label: 'Absent', value: absent, max: maxVal, color: _absentColor),
-                        _Bar(label: 'Leave', value: leave, max: maxVal, color: _leaveColor),
+                        _Bar(
+                            label: 'Present',
+                            value: present,
+                            max: maxVal,
+                            color: _presentColor),
+                        _Bar(
+                            label: 'Late',
+                            value: late,
+                            max: maxVal,
+                            color: _lateColor),
+                        _Bar(
+                            label: 'Absent',
+                            value: absent,
+                            max: maxVal,
+                            color: _absentColor),
+                        _Bar(
+                            label: 'Leave',
+                            value: leave,
+                            max: maxVal,
+                            color: _leaveColor),
                       ],
                     ),
                   ),
@@ -258,7 +280,8 @@ class _Bar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final h = (value / max).clamp(0.06, 1.0) * 72;
-    return Column(
+    return Expanded(
+        child: Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         Text(
@@ -280,12 +303,14 @@ class _Bar extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 5),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 10, color: Colors.black54),
-        ),
+        FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 10, color: Colors.black54),
+            )),
       ],
-    );
+    ));
   }
 }
 

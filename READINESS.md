@@ -1,16 +1,27 @@
 # Hostel attendance readiness
 
-## Digital Leave & Outing Management (L1–L6)
+## Leave, outings and mobile review
 
-**Implemented and statically verified. Apply migration `0019` and run `runtime-grants.sql` before live use.**
+**Verified locally against schema `0020`. Hosted rollout and real-device acceptance remain open.** The API, portal and Android pilot must be upgraded together. Gate lookup now uses POST with the search term in the body. Old gate clients need the matching update.
 
-- **Primary Hostel ID (`students.hostel_member_id`)** — unique, non-empty identifier alongside `roll_number`, snapshotted on every leave/outing slip and prioritized across search, review modals, gate console, and mobile screens.
-- **L1 Schema & RLS** ([0019_leave_management.sql](backend/migrations/versions/0019_leave_management.sql), [0019_leave_management.py](backend/migrations/versions/0019_leave_management.py), [runtime-grants.sql](backend/runtime-grants.sql)) — `outing_windows` (no duplicate active windows via unique partial indexes), `outing_change_requests`, `leave_requests` (DB `CHECK` enforcing mandatory `parent_verified IS TRUE` before `approved`/`out`/`returned`), append-only `leave_events`, and `gate_security` role (excluded from `STAFF_ROLES`).
-- **L2 Leave & Outing API** ([leaves.py](backend/app/routers/leaves.py)) — scheduled & repeating outing windows (`release_at`, `repeat_weekly`), Chief Warden > Warden hierarchy (wardens blocked from editing/cancelling Chief-owned windows and submit change requests instead), live outing counts, mandatory parent call verification, and HMAC-SHA256 QR pass derivation (only SHA-256 hash stored in DB).
-- **L3 Gate Security API & Console** ([gate.py](backend/app/routers/gate.py), [Gate.tsx](admin/src/Gate.tsx)) — least-privilege `gate_security` endpoints & standalone UI with zero access to staff/admin menus or private family data. Constant-time QR token check, atomic row-locked `checkout`/`checkin`, and automatic `overdue` / `late_return` flags.
-- **L4 Admin & Warden Web UI** ([Leaves.tsx](admin/src/Leaves.tsx)) — **Leaves & outings** page with Requests queue, mandatory parent-verification review modal, Outing windows scheduler with live analytics, and Change requests queue.
-- **L5 Mobile App** ([leaves_screen.dart](mobile/lib/screens/leaves_screen.dart)) — student Home Leave & released Outing slip forms + signed Gate Pass dialog, and warden mobile quick-review queue. `flutter analyze --no-pub` passed with no issues.
-- **L6 Attendance Integration** ([attendance.py](backend/app/routers/attendance.py), [absence.py](backend/app/absence.py)) — roll-call rosters display `hostel_member_id` and overlapping `active_leave` passes; absentee email dispatch excludes students with overlapping `approved` or `out` passes.
+- Student onboarding accepts personal and academic fields. Hostel staff manage the Hostel ID and guardian details. Excel imports accept an optional hostel_member_id column. Changes to guardian details, Hostel ID or block cancel unused passes. Check previously self-entered IDs and phone numbers against university records before pilot use.
+- Staff can review only their assigned scope. Verification requires a registered guardian number before recording consent. The warden remains responsible for calling and confirming identity. Overlapping applications are serialized per student. Cancellation of an outing invalidates unspent passes while retaining the ability to record returns. Weekly scheduling is opt-in and creates four independent dates. The portal uses IST.
+- The Super Admin manages guard accounts separately from hostel permissions. The gate mobile app displays a scanner, and the student app displays the signed QR. A guard may instead confirm a physical university ID. The audit records the method. Checkout rechecks the time window, current resident assignment, approval, revision and outstanding departures. The signed QR is a reusable credential until return or cancellation. Always compare the individual with the university ID.
+- Active passes now appear in the roster and room rounds. Bulk marking excludes residents with approved overlapping leave. A warden reviews these beds individually. Absentee mail checks the block and overlapping leave times. The attendance, placement and leave history remain separate.
+- Fixed small-screen layouts, restored bed assignment feedback, added guardian and gate confirmation dialogs, and paginated mobile pending reviews. Database metadata, deployment checks, runtime grants, backup reading and restore sequencing now include revisions 0019 and 0020.
+
+### Local evidence
+
+- PostgreSQL 18 migration round trip, Alembic metadata check and restricted-role suite passed. The full run passed 166 tests. A separate run of 56 overlapping leave, gate, access and absence tests included the subsequently added missing-guardian regression. Ruff and pip check passed.
+- The isolated attendance benchmark passed with 128 signed flows and 468 room saves. Seven duplicate saves were rejected. Median and p95 times were 2,607 and 2,753 ms for a signed flow including simulated confirmation, and 1,001 and 1,139 ms for a room save. These timings are machine-dependent and do not establish hosted capacity.
+- Flutter analysis, 18 Flutter tests, one Flutter-to-API integration, six portal tests, the production portal build and the local headless Chrome workflow passed. Android debug pilot v2 signature verified. SHA-256 `b85010a9f7c6e586fd012e26aaf2b6c8fffa916cf5b42ea814e90dc01e8eaa72`.
+- The encrypted synthetic recovery drill passed at 0020. Local PostgreSQL lacks PostGIS. The drill omitted only extension creation from a temporary bootstrap copy. Repeat with PostGIS and an authorized current backup before production sign-off.
+
+### Before rollout
+
+1. Pause deployment and writes. Verify an encrypted backup using [RECOVERY.md](RECOVERY.md). Check the current schema revision. Apply only missing migrations in order through 0020 using the owner and run [runtime-grants.sql](backend/runtime-grants.sql). Never rerun the empty-project bootstrap on an existing project.
+2. Check the restricted runtime role, row-level policies, trusted proxy configuration and hosted readiness. Deploy the matching backend, portal and mobile clients. Confirm the configured guardian contacts, audit entries and real email delivery with authorized test accounts.
+3. Exercise QR scanning on two physical phones including denied camera permission, early and expired departure, the physical-ID fallback, late return, cancellation and concurrent gate actions. Compare roll calls with a manual register. iOS, release signing, scheduled cloud backup, campus capacity and actual gate hardware still require verification. Firebase and live biometrics remain off for this pilot.
 
 ## Phase 7F Backup and disaster recovery
 

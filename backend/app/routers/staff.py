@@ -26,6 +26,7 @@ from ..schemas import PermissionRow, StaffActivityEntry, StaffActivityOut, Staff
 from ..security import hash_password
 from .coverage import cancel_related
 
+MANAGED_ROLES = (*STAFF_ROLES, "gate_security")
 router = APIRouter(prefix="/staff", tags=["staff"])
 
 PERMISSIONS_MATRIX = [
@@ -224,7 +225,7 @@ def list_staff(_: User = Depends(require_roles("super_admin")), db: Session = De
     users = db.scalars(
         select(User)
         .options(undefer(User.access_revision))
-        .where(User.role.in_(STAFF_ROLES))
+        .where(User.role.in_(MANAGED_ROLES))
         .order_by(User.name)
     )
     return [_out(db, u) for u in users]
@@ -292,7 +293,7 @@ def update_staff(
     if actor.role != "super_admin" or actor.status != "active":
         raise err(403, "FORBIDDEN", "Administrator access is no longer active.")
     user = locked[user_id]
-    if user is None or user.role not in STAFF_ROLES:
+    if user is None or user.role not in MANAGED_ROLES:
         raise err(404, "NOT_FOUND", "Staff member not found.")
     changes = body.model_dump(exclude_unset=True)
     if changes.get("status") == "disabled" and user.id == actor.id:
@@ -358,7 +359,7 @@ def revoke_staff_sessions(
 ):
     """Force-sign out a staff member across all devices."""
     user = lock_user(db, user_id)
-    if user is None or user.role not in STAFF_ROLES:
+    if user is None or user.role not in MANAGED_ROLES:
         raise err(404, "NOT_FOUND", "Staff member not found.")
     invalidate(db, user.id)
     audit(db, request, actor, "staff.sessions_revoked", "user", user.id)
@@ -376,7 +377,7 @@ def get_staff_activity(
 ):
     """Recent actions performed by or targeting this staff member."""
     target = db.get(User, user_id)
-    if target is None or target.role not in STAFF_ROLES:
+    if target is None or target.role not in MANAGED_ROLES:
         raise err(404, "NOT_FOUND", "Staff member not found.")
     query = (
         select(

@@ -120,6 +120,7 @@ export function StudentForm({
     >
       <div className="fields">
         <Field label="Full name" name="name" required value={s?.name} />
+        <Field label="Hostel ID" name="hostel_member_id" value={s?.hostel_member_id} max={30} />
         {!s && (
           <>
             <Field label="Roll number" name="roll_number" required max={30} />

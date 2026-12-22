@@ -54,7 +54,8 @@ class _StudentProfileFormScreenState extends State<StudentProfileFormScreen> {
     final s = Map<String, dynamic>.from(p['student'] ?? p);
     _hostelId = TextEditingController(text: '${s['hostel_member_id'] ?? ''}');
     _phone = TextEditingController(text: '${p['phone'] ?? ''}');
-    _personalEmail = TextEditingController(text: '${s['personal_email'] ?? ''}');
+    _personalEmail =
+        TextEditingController(text: '${s['personal_email'] ?? ''}');
     _dob = TextEditingController(text: '${s['date_of_birth'] ?? ''}');
     _department = TextEditingController(text: '${s['department'] ?? ''}');
     _branch = TextEditingController(text: '${s['branch'] ?? ''}');
@@ -87,11 +88,14 @@ class _StudentProfileFormScreenState extends State<StudentProfileFormScreen> {
     final current = DateTime.tryParse(_dob.text.trim()) ?? DateTime(2005, 1, 1);
     final picked = await showDatePicker(
       context: context,
-      initialDate: current,
-      firstDate: DateTime(1990),
+      initialDate:
+          current.isBefore(DateTime(1900)) || current.isAfter(DateTime.now())
+              ? DateTime(2005)
+              : current,
+      firstDate: DateTime(1900),
       lastDate: DateTime.now(),
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       _dob.text =
           '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
     }
@@ -105,7 +109,6 @@ class _StudentProfileFormScreenState extends State<StudentProfileFormScreen> {
     });
     try {
       await widget.api.patch('/students/me/profile', {
-        'hostel_member_id': _hostelId.text.trim().toUpperCase(),
         'phone': _phone.text.trim(),
         'personal_email': _personalEmail.text.trim().isEmpty
             ? null
@@ -115,8 +118,6 @@ class _StudentProfileFormScreenState extends State<StudentProfileFormScreen> {
         'department': _department.text.trim(),
         'branch': _branch.text.trim(),
         'section': _section.text.trim(),
-        'parent_name': _parentName.text.trim(),
-        'parent_phone': _parentPhone.text.trim(),
       });
       if (mounted) Navigator.pop(context, true);
     } on ApiException catch (e) {
@@ -178,7 +179,7 @@ class _StudentProfileFormScreenState extends State<StudentProfileFormScreen> {
                     SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'Please fill in your Hostel ID, academic, and parent details to finish setting up your account.',
+                        'Complete your contact and academic details.',
                         style: TextStyle(fontSize: 13, color: _plum),
                       ),
                     ),
@@ -186,13 +187,14 @@ class _StudentProfileFormScreenState extends State<StudentProfileFormScreen> {
                 ),
               ),
             const _SectionLabel('Hostel & Identity'),
+            const Text(
+                'Ask your warden to correct your Hostel ID or guardian details.'),
             TextFormField(
               controller: _hostelId,
               textCapitalization: TextCapitalization.characters,
               decoration: _dec('Hostel ID (Primary ID)', Icons.badge_outlined,
-                  hint: 'e.g. GGU-BH1-0042'),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Enter your Hostel ID' : null,
+                  hint: 'Assigned by hostel staff'),
+              readOnly: true,
             ),
             const SizedBox(height: 12),
             TextFormField(
@@ -215,8 +217,8 @@ class _StudentProfileFormScreenState extends State<StudentProfileFormScreen> {
               controller: _dob,
               readOnly: true,
               onTap: _pickDob,
-              decoration: _dec('Date of birth (YYYY-MM-DD)',
-                  Icons.cake_outlined),
+              decoration:
+                  _dec('Date of birth (YYYY-MM-DD)', Icons.cake_outlined),
               validator: (v) => (v == null || v.trim().isEmpty)
                   ? 'Select your date of birth'
                   : null,
@@ -257,8 +259,8 @@ class _StudentProfileFormScreenState extends State<StudentProfileFormScreen> {
                   child: TextFormField(
                     controller: _section,
                     textCapitalization: TextCapitalization.characters,
-                    decoration: _dec('Section', Icons.groups_outlined,
-                        hint: 'e.g. A'),
+                    decoration:
+                        _dec('Section', Icons.groups_outlined, hint: 'e.g. A'),
                     validator: (v) => (v == null || v.trim().isEmpty)
                         ? 'Enter section'
                         : null,
@@ -271,17 +273,14 @@ class _StudentProfileFormScreenState extends State<StudentProfileFormScreen> {
             TextFormField(
               controller: _parentName,
               decoration: _dec('Parent / Guardian name', Icons.family_restroom),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Enter parent name' : null,
+              readOnly: true,
             ),
             const SizedBox(height: 12),
             TextFormField(
               controller: _parentPhone,
               keyboardType: TextInputType.phone,
               decoration: _dec('Parent mobile number', Icons.call_outlined),
-              validator: (v) => (v == null || v.trim().length < 10)
-                  ? 'Enter valid parent phone'
-                  : null,
+              readOnly: true,
             ),
             if (_error != null) ...[
               const SizedBox(height: 14),
